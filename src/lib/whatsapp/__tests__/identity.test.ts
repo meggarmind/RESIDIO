@@ -77,11 +77,12 @@ describe('WhatsApp identity and consent', () => {
     findLinkCode: vi.fn().mockResolvedValue(null),
     recordWrongCode: vi.fn().mockResolvedValue({ lockedUntil: null }),
   });
+  // Linked yesterday, not on a fixed date: a link unused for 30 days ends (ADMIN_IDLE_DAYS).
   const adminNumber = (fingerprint = '') => ({
     getLockedUntil: vi.fn().mockResolvedValue(null),
     getCodeRequired: vi.fn().mockResolvedValue(true),
     findActiveBinding: vi.fn().mockResolvedValue({
-      id: 'b1', profileId: 'p1', phoneNumber: '+2348000000000', boundAt: '2026-10-20T10:00:00Z', lastUsedAt: null,
+      id: 'b1', profileId: 'p1', phoneNumber: '+2348000000000', boundAt: new Date(Date.now() - 86_400_000).toISOString(), lastUsedAt: null,
       lastTotpStep: null, sessionExpiresAt: null, accountFingerprint: fingerprint, codeRequired: true,
     }),
     loadAccount: vi.fn().mockResolvedValue(null),
