@@ -41,9 +41,8 @@ import { runEmailFetch } from '@/lib/email-imports/fetch-emails';
 const IMPORT_ID = '00000000-0000-4000-8000-000000000001';
 
 function setup(results: Record<string, QueryResult>) {
-  const calls: string[] = [];
   const client = makeRecordingSupabase({
-    calls,
+    calls: [],
     user: null,
     results: { 'email_imports.insert': { data: { id: IMPORT_ID } }, ...results },
   });
@@ -53,8 +52,17 @@ function setup(results: Record<string, QueryResult>) {
     return { error: null };
   });
   const remove = vi.fn(async (paths: string[]) => ({ data: paths, error: null }));
-  mocks.createAdminClient.mockReturnValue({ ...client, storage: { from: () => ({ upload, remove }) } });
-  return { calls, uploaded, upload, remove };
+  const lookups: unknown[][] = [];
+  const from = (table: string) => {
+    const chain = client.from(table);
+    chain.in = (...args: unknown[]) => {
+      lookups.push([table, ...args]);
+      return chain;
+    };
+    return chain;
+  };
+  mocks.createAdminClient.mockReturnValue({ ...client, from, storage: { from: () => ({ upload, remove }) } });
+  return { lookups, uploaded, upload, remove };
 }
 
 beforeEach(() => {
@@ -66,14 +74,35 @@ beforeEach(() => {
 
 describe('runEmailFetch never stores a second copy of an email', () => {
   it('skips an imported email before downloading or uploading it, and still stores a new one', async () => {
-    const { uploaded, remove } = setup({ 'email_messages.select': { data: [{ gmail_message_id: 'old' }] } });
+    const { lookups, uploaded, remove } = setup({ 'email_messages.select': { data: [{ gmail_message_id: 'old' }] } });
 
     const result = await runEmailFetch('cron');
 
     expect(result).toMatchObject({ success: true, emailsFetched: 1, emailsSkipped: 1, emailsErrored: 0 });
+    expect(lookups).toEqual([['email_messages', 'gmail_message_id', ['old', 'new']]]);
     expect(mocks.getMessage.mock.calls.map(([, id]) => id)).toEqual(['new']);
     expect(uploaded).toHaveLength(2);
     expect(uploaded.every((path) => path.startsWith(`${IMPORT_ID}/new/`))).toBe(true);
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it('stores an email once when Gmail lists it twice in one response', async () => {
+    mocks.listMessagesByCriteria.mockResolvedValue({ messages: [{ id: 'new' }, { id: 'new' }] });
+    const { uploaded } = setup({});
+
+    const result = await runEmailFetch('cron');
+
+    expect(result).toMatchObject({ emailsFetched: 1, emailsSkipped: 1 });
+    expect(uploaded).toHaveLength(2);
+  });
+
+  it('keeps the files when the database never answered, because the record may exist', async () => {
+    mocks.listMessagesByCriteria.mockResolvedValue({ messages: [{ id: 'new' }] });
+    const { remove } = setup({ 'email_messages.insert': { error: { code: '', message: 'fetch failed' } } });
+
+    const result = await runEmailFetch('cron');
+
+    expect(result.emailsErrored).toBe(1);
     expect(remove).not.toHaveBeenCalled();
   });
 
@@ -90,7 +119,7 @@ describe('runEmailFetch never stores a second copy of an email', () => {
 
   it.each([
     ['a concurrent run saved it first', { code: '23505', message: 'duplicate key' }, { emailsSkipped: 1, emailsErrored: 0 }],
-    ['the record could not be saved', { code: '500', message: 'db down' }, { emailsSkipped: 0, emailsErrored: 1 }],
+    ['the database refused the record', { code: '23503', message: 'foreign key violation' }, { emailsSkipped: 0, emailsErrored: 1 }],
   ])('removes exactly the files it uploaded when %s', async (_name, error, counts) => {
     mocks.listMessagesByCriteria.mockResolvedValue({ messages: [{ id: 'new' }] });
     const { uploaded, remove } = setup({ 'email_messages.insert': { error } });

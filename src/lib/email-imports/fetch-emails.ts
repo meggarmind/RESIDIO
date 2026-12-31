@@ -178,7 +178,7 @@ async function createEmailMessage(params: {
   rawContentPath: string | null;
   attachments: Array<{ name: string; path: string; size: number; mimeType: string }>;
   senderCheck: SenderCheck;
-}): Promise<{ data: EmailMessage | null; error: string | null }> {
+}): Promise<{ data: EmailMessage | null; error: string | null; rejected?: boolean }> {
   const adminClient = await createAdminClient();
 
   const { data, error } = await adminClient
@@ -205,9 +205,10 @@ async function createEmailMessage(params: {
     // Check if it's a duplicate
     if (error.code === '23505') {
       // Unique violation
-      return { data: null, error: 'duplicate' };
+      return { data: null, error: 'duplicate', rejected: true };
     }
-    return { data: null, error: error.message };
+    // No code means no answer from the database (a lost connection): the row may have been saved
+    return { data: null, error: error.message, rejected: Boolean(error.code) };
   }
 
   return { data: data as EmailMessage, error: null };
@@ -239,7 +240,7 @@ async function findImportedMessageIds(
   return new Set((data || []).map((row) => row.gmail_message_id));
 }
 
-/** Remove the files of a message whose record was not saved, since nothing will ever reference them. */
+/** Remove the files of a message whose record the database refused, since no row references them. */
 async function removeStoredFiles(
   adminClient: ReturnType<typeof createAdminClient>,
   paths: string[]
@@ -391,6 +392,7 @@ export async function runEmailFetch(
         result.emailsSkipped++;
         continue;
       }
+      importedIds.add(messageRef.id);
 
       try {
         // Get full message content
@@ -437,7 +439,7 @@ export async function runEmailFetch(
         );
 
         // Create email message record
-        const { error: messageError } = await createEmailMessage({
+        const { error: messageError, rejected } = await createEmailMessage({
           emailImportId: importId,
           gmailMessageId: messageRef.id,
           gmailThreadId: metadata.threadId,
@@ -452,7 +454,7 @@ export async function runEmailFetch(
           senderCheck: checkAlertSender(message.payload?.headers, metadata.from),
         });
 
-        if (messageError) {
+        if (rejected) {
           await removeStoredFiles(adminClient, [
             ...(rawContentPath ? [rawContentPath] : []),
             ...attachmentPaths.map((a) => a.path),
