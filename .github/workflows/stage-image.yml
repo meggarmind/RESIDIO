@@ -2,12 +2,14 @@ name: Stage Image
 
 # Builds the Stage Docker image in CI and pushes it to a private GHCR package (#1114, Part A):
 #   ghcr.io/meggarmind/residio-stage:<full sha>   and   :stage
-# Then, only when enabled, tells Coolify to deploy that tag (scripts/stage-image.mjs).
+# Then, only when enabled, tells Coolify to deploy that tag and waits until Stage runs it
+# (scripts/stage-image.mjs). A green deploy job that did not skip
+# means the new version is live (#1509).
 #
 # Build job: a newer push cancels an older build in flight (that is the batching).
 # Deploy job: OFF by default. It skips with a ::notice:: until the repo variable
-# STAGE_IMAGE_DEPLOY is 'true' and every Coolify secret exists. It never cancels a running
-# deploy, and skips if its SHA is no longer stage's head.
+# STAGE_IMAGE_DEPLOY is 'true'; after that a missing Coolify secret fails it. It never cancels a
+# running deploy, and skips if its SHA is no longer stage's head (the newer push deploys itself).
 #
 # Build args are repository VARIABLES (public NEXT_PUBLIC_* values) plus computed values.
 # NEVER put a secret (service role, encryption keys, Resend, Google, CRON_SECRET) in a build
@@ -95,7 +97,8 @@ jobs:
     name: Deploy image to Coolify
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Up to 8 min of retries behind an earlier deploy, then up to 10 min for Stage to run the image.
+    timeout-minutes: 30
     permissions:
       contents: read
     concurrency:
@@ -110,12 +113,13 @@ jobs:
         with:
           node-version-file: .nvmrc
 
-      # Skips with a notice unless STAGE_IMAGE_DEPLOY is 'true' and every secret is set, and
-      # when GIT_SHA is no longer origin/stage's head. Secrets are listed one by one.
+      # Skips with a notice unless STAGE_IMAGE_DEPLOY is 'true', and when GIT_SHA is no longer
+      # origin/stage's head. Fails unless Stage then reports GIT_SHA. Secrets are listed one by one.
       - name: Deploy the image tag
         env:
           STAGE_IMAGE_DEPLOY: ${{ vars.STAGE_IMAGE_DEPLOY }}
           GIT_SHA: ${{ github.sha }}
+          STAGE_VERSION_URL: https://stage.feyijimi.ng/api/version
           COOLIFY_BASE_URL: ${{ secrets.COOLIFY_BASE_URL }}
           COOLIFY_API_TOKEN: ${{ secrets.COOLIFY_API_TOKEN }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}

@@ -729,7 +729,7 @@ CI builds the image and Coolify only pulls it (#1114).
 | Domain | `https://app.<domain>` | `https://stage.<domain>` |
 | Branch | `master` | none (no source build; CI builds from `stage`) |
 | Build | on the KVM | none on the KVM |
-| Auto-deploy on push | **Off**: deploy by hand after any migration (`CORE.md` §11) | **Off in Coolify**: `.github/workflows/stage-image.yml` builds a GHCR image and deploys it on every push to `stage` (#1114). The old source-built `residio-stage` is stopped and kept only for rollback |
+| Auto-deploy on push | **Off**: deploy by hand after any migration (`CORE.md` §11) | **Off in Coolify**: `.github/workflows/stage-image.yml` builds a GHCR image and deploys it on every push to `stage` (#1114). The job fails unless Stage then runs that version (#1509). The old source-built `residio-stage` is stopped and kept only for rollback |
 | Supabase | Residio_Prod | Residio_Stage |
 | Memory limit | ~2 GB | ~1 GB |
 

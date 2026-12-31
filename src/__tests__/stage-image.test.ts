@@ -6,11 +6,15 @@ import {
   UUID_SECRET,
   MAX_RETRIES,
   RETRY_WAIT_MS,
+  VERIFY_MATCHES,
+  VERIFY_TIMEOUT_MS,
+  VERIFY_WAIT_MS,
   defaultStageHead,
   main,
   missingSecrets,
   planRequests,
   skipNotice,
+  versionUrl,
 } from '../../scripts/stage-image.mjs';
 
 /**
@@ -24,6 +28,7 @@ const NEWER = 'fedcba9876543210fedcba9876543210fedcba98';
 const configured: Record<string, string> = {
   STAGE_IMAGE_DEPLOY: 'true',
   GIT_SHA: SHA,
+  STAGE_VERSION_URL: 'https://stage.example.test/api/version',
   COOLIFY_BASE_URL: 'https://coolify.example.test',
   COOLIFY_API_TOKEN: 'tok-SECRET-1',
   CF_ACCESS_CLIENT_ID: 'cfid-SECRET-2.access',
@@ -31,8 +36,11 @@ const configured: Record<string, string> = {
   COOLIFY_APP_UUID_STAGE_IMAGE: 'img-uuid-SECRET-4',
 };
 
+const VERSION_URL = configured.STAGE_VERSION_URL;
+
 type FakeResponse = { status: number; json: () => Promise<unknown> };
 const ok = (body: unknown = {}): FakeResponse => ({ status: 200, json: async () => body });
+const runs = (sha: string): FakeResponse => ok({ version: 'v1.2.3-4-gabc1234', sha, env: 'staging' });
 
 function run({
   command = 'deploy',
@@ -40,26 +48,47 @@ function run({
   responses = [ok(), ok({ deployments: [{ message: 'queued', deployment_uuid: 'dep1', resource_uuid: 'img-uuid-SECRET-4' }] })],
   head = SHA as string | null | (() => string | null),
   sleep = async () => {},
+  stage = () => runs(SHA),
+  pollMs = 0,
 }: {
   command?: string;
   env?: Record<string, string | undefined>;
   responses?: FakeResponse[];
   head?: string | null | (() => string | null);
   sleep?: (ms: number) => Promise<void>;
+  /** What Stage's /api/version answers on poll n (from 0). */
+  stage?: (poll: number) => FakeResponse;
+  /** How long each poll takes on the fake clock. */
+  pollMs?: number;
 } = {}) {
   const queue = [...responses];
+  let clock = 0;
+  let polls = 0;
+  // Coolify calls go to fetchImpl, polls of the version URL to stageFetch.
   const fetchImpl = vi.fn(async () => queue.shift() as FakeResponse);
+  const stageFetch = vi.fn<(url: string, init: Record<string, unknown>) => Promise<FakeResponse>>(async () => {
+    clock += pollMs;
+    polls += 1;
+    return stage(polls - 1);
+  });
   const logs: string[] = [];
   const result = main({
     command,
     env,
-    fetchImpl,
+    fetchImpl: (url: string, init: object) =>
+      url === VERSION_URL
+        ? stageFetch(url, init as Record<string, unknown>)
+        : (fetchImpl as unknown as (url: string, init: object) => Promise<FakeResponse>)(url, init),
     log: (line: string) => logs.push(line),
     resolveCommit: (ref: string | undefined) => ref ?? null,
     stageHead: typeof head === 'function' ? head : () => head,
-    sleep,
+    sleep: async (ms: number) => {
+      clock += ms;
+      await sleep(ms);
+    },
+    now: () => clock,
   });
-  return { result, fetchImpl, logs };
+  return { result, fetchImpl, stageFetch, logs, elapsed: () => clock };
 }
 
 describe('skip rules', () => {
@@ -71,27 +100,32 @@ describe('skip rules', () => {
     expect(logs[0]).toMatch(/^::notice::.*STAGE_IMAGE_DEPLOY/);
   });
 
-  it.each(REQUIRED_SECRETS)('skips with a notice naming %s when it is missing', async (name) => {
-    const { result, fetchImpl, logs } = run({ env: { ...configured, [name]: '  ' } });
-    await result;
+  it.each(REQUIRED_SECRETS)('fails, naming %s, when it is missing', async (name) => {
+    const { result, fetchImpl } = run({ env: { ...configured, [name]: '  ' } });
+    const error = await result.then(() => '', (e: Error) => e.message);
     expect(fetchImpl).not.toHaveBeenCalled();
-    expect(logs).toHaveLength(1);
-    expect(logs[0]).toMatch(/^::notice::/);
-    expect(logs[0]).toContain(name);
+    expect(error).toContain(`missing secret(s) ${name}`);
     // Names only: no other secret's name or any value appears.
     for (const other of REQUIRED_SECRETS.filter((n) => n !== name)) {
-      expect(logs[0]).not.toContain(other);
-      expect(logs[0]).not.toContain(configured[other]);
+      expect(error).not.toContain(other);
+      expect(error).not.toContain(configured[other]);
     }
   });
 
-  it('lists every missing secret, and never a value', () => {
+  it('lists every missing secret', () => {
     expect(missingSecrets({ STAGE_IMAGE_DEPLOY: 'true' })).toEqual(REQUIRED_SECRETS);
-    expect(skipNotice({ ...configured, COOLIFY_API_TOKEN: '', CF_ACCESS_CLIENT_ID: undefined })).toMatch(
-      /COOLIFY_API_TOKEN, CF_ACCESS_CLIENT_ID\./,
-    );
     expect(skipNotice(configured)).toBeNull();
   });
+
+  it.each([undefined, ' ', 'stage.example.test', 'http://stage.example.test/api/version'])(
+    'fails before calling Coolify when STAGE_VERSION_URL is %j',
+    async (url) => {
+      const { result, fetchImpl } = run({ env: { ...configured, STAGE_VERSION_URL: url } });
+      await expect(result).rejects.toThrow(/STAGE_VERSION_URL must be set to an https URL/);
+      expect(fetchImpl).not.toHaveBeenCalled();
+      expect(versionUrl(configured)).toBe(VERSION_URL);
+    },
+  );
 
   it('skips with a notice when the built SHA is no longer the head of stage', async () => {
     const { result, fetchImpl, logs } = run({ head: NEWER });
@@ -100,11 +134,10 @@ describe('skip rules', () => {
     expect(logs.at(-1)).toMatch(/^::notice::.*no longer stage's head/);
   });
 
-  it('skips with a notice when the stage head cannot be resolved', async () => {
-    const { result, fetchImpl, logs } = run({ head: null });
-    await result;
+  it('fails when the stage head cannot be resolved', async () => {
+    const { result, fetchImpl } = run({ head: null });
+    await expect(result).rejects.toThrow(/Could not resolve stage's head/);
     expect(fetchImpl).not.toHaveBeenCalled();
-    expect(logs.at(-1)).toMatch(/^::notice::.*Could not resolve stage's head/);
   });
 });
 
@@ -202,23 +235,22 @@ const QUEUED = 'Application residio-stage deployment queued.';
 
 describe('a deploy Coolify did not queue', () => {
   it('succeeds on the first try when a deployment_uuid comes back', async () => {
-    const sleep = vi.fn(async () => {});
+    const sleep = vi.fn<(ms: number) => Promise<void>>(async () => {});
     const { result, fetchImpl, logs } = run({ sleep, responses: [ok(), queued(QUEUED, 'dep1')] });
     await result;
     expect(fetchImpl).toHaveBeenCalledTimes(2);
-    expect(sleep).not.toHaveBeenCalled();
-    expect(logs.at(-1)).toMatch(/deploy queued/);
+    expect(sleep).not.toHaveBeenCalledWith(RETRY_WAIT_MS);
+    expect(logs.join('\n')).toMatch(/deploy queued/);
   });
 
   it('waits, re-writes the tag and posts again after a dedupe, then succeeds', async () => {
-    const sleep = vi.fn(async () => {});
+    const sleep = vi.fn<(ms: number) => Promise<void>>(async () => {});
     const { result, fetchImpl } = run({
       sleep,
       responses: [ok(), queued(DEDUPED, 'fresh-uuid'), ok(), queued(QUEUED, 'dep2')],
     });
     await result;
-    expect(sleep).toHaveBeenCalledTimes(1);
-    expect(sleep).toHaveBeenCalledWith(RETRY_WAIT_MS);
+    expect(sleep.mock.calls.filter(([ms]) => ms === RETRY_WAIT_MS)).toHaveLength(1);
     const calls = fetchImpl.mock.calls as unknown as [string, { method: string }][];
     expect(calls.map(([url, init]) => `${init.method} ${url.replace('https://coolify.example.test', '')}`)).toEqual([
       'PATCH /api/v1/applications/img-uuid-SECRET-4',
@@ -229,7 +261,7 @@ describe('a deploy Coolify did not queue', () => {
   });
 
   it('fails with ::error:: material after the last retry is still deduped', async () => {
-    const sleep = vi.fn(async () => {});
+    const sleep = vi.fn<(ms: number) => Promise<void>>(async () => {});
     const responses: FakeResponse[] = [];
     for (let i = 0; i <= MAX_RETRIES; i += 1) responses.push(ok(), queued(DEDUPED, 'fresh-uuid'));
     const { result, fetchImpl } = run({ sleep, responses });
@@ -239,13 +271,13 @@ describe('a deploy Coolify did not queue', () => {
   });
 
   it('treats a dedupe that carries a deployment_uuid as not queued, and never logs success for it', async () => {
-    const sleep = vi.fn(async () => {});
+    const sleep = vi.fn<(ms: number) => Promise<void>>(async () => {});
     const { result, logs } = run({
       sleep,
       responses: [ok(), queued(DEDUPED, 'fresh-uuid'), ok(), queued(QUEUED, 'dep2')],
     });
     await result;
-    expect(sleep).toHaveBeenCalledTimes(1);
+    expect(sleep.mock.calls.filter(([ms]) => ms === RETRY_WAIT_MS)).toHaveLength(1);
     expect(logs.join('\n')).not.toContain('fresh-uuid');
     expect(logs.findIndex((l) => /deploy queued/.test(l))).toBeGreaterThan(logs.findIndex((l) => /Deploy was merged/.test(l)));
     expect(logs.findIndex((l) => /Deploy was merged/.test(l))).toBeLessThan(logs.findIndex((l) => /deploy queued/.test(l)));
@@ -265,7 +297,7 @@ describe('a deploy Coolify did not queue', () => {
 
   it('skips with a notice when stage moves on while waiting after a dedupe', async () => {
     const heads = [SHA, NEWER];
-    const sleep = vi.fn(async () => {});
+    const sleep = vi.fn<(ms: number) => Promise<void>>(async () => {});
     const { result, fetchImpl, logs } = run({
       sleep,
       head: () => heads.shift() ?? NEWER,
@@ -276,8 +308,18 @@ describe('a deploy Coolify did not queue', () => {
     expect(logs.at(-1)).toMatch(/^::notice::Stage moved on to /);
   });
 
+  it('fails when the stage head cannot be resolved while waiting after a dedupe', async () => {
+    const heads = [SHA, null];
+    const { result, fetchImpl } = run({
+      head: () => heads.shift() ?? null,
+      responses: [ok(), queued(DEDUPED, 'fresh-uuid')],
+    });
+    await expect(result).rejects.toThrow(/Could not resolve stage's head while waiting/);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
   it('fails on an HTTP 200 without a deployment_uuid that is not a dedupe (unauthorized)', async () => {
-    const sleep = vi.fn(async () => {});
+    const sleep = vi.fn<(ms: number) => Promise<void>>(async () => {});
     const { result } = run({ sleep, responses: [ok(), queued('Unauthorized to deploy this application.')] });
     await expect(result).rejects.toThrow(/queued no deployment: Unauthorized to deploy this application\./);
     expect(sleep).not.toHaveBeenCalled();
@@ -290,6 +332,101 @@ describe('a deploy Coolify did not queue', () => {
     expect(error).toContain('***');
     const bad = run({ responses: [ok(), { status: 200, json: async () => { throw new Error('x'); } }] });
     await expect(bad.result).rejects.toThrow(/queued no deployment/);
+  });
+});
+
+describe('waiting for Stage to run the commit', () => {
+  it('fails when Coolify accepts the deploy but the running version never changes', async () => {
+    const { result, stageFetch, elapsed } = run({ stage: () => runs(NEWER) });
+    const error = await result.then(() => '', (e: Error) => e.message);
+    expect(error).toContain(`Stage is not running ${SHA} after 10 minutes`);
+    expect(error).toContain(`Stage last reported: ${NEWER}`);
+    expect(error).toContain('deployment dep1');
+    expect(error).toContain('GHCR login has expired');
+    expect(stageFetch).toHaveBeenCalledTimes(VERIFY_TIMEOUT_MS / VERIFY_WAIT_MS);
+    expect(elapsed()).toBeLessThanOrEqual(VERIFY_TIMEOUT_MS);
+  });
+
+  it('passes once Stage switches to the commit, and logs the version', async () => {
+    const sleep = vi.fn<(ms: number) => Promise<void>>(async () => {});
+    const { result, stageFetch, logs } = run({ sleep, stage: (poll) => runs(poll < 4 ? NEWER : SHA) });
+    await result;
+    expect(stageFetch).toHaveBeenCalledTimes(4 + VERIFY_MATCHES);
+    expect(sleep.mock.calls.every(([ms]) => ms === VERIFY_WAIT_MS)).toBe(true);
+    expect(logs.at(-1)).toBe(`Stage is running ${SHA} (v1.2.3-4-gabc1234).`);
+    // One line per change of state, not one per poll.
+    expect(logs.filter((l) => l.startsWith('Stage reports'))).toHaveLength(2);
+  });
+
+  it('starts counting again when the old version answers in between', async () => {
+    const answers = [SHA, SHA, NEWER, SHA, SHA, SHA];
+    const { result, stageFetch } = run({ stage: (poll) => runs(answers[poll]) });
+    await result;
+    expect(stageFetch).toHaveBeenCalledTimes(answers.length);
+  });
+
+  it.each<[string, () => FakeResponse, RegExp]>([
+    ['a network error', () => { throw new TypeError('boom tok-SECRET-1'); }, /unavailable \(TypeError\)/],
+    ['HTTP 503', () => ({ status: 503, json: async () => ({ sha: SHA }) }), /unavailable \(HTTP 503\)/],
+    ['a redirect', () => ({ status: 302, json: async () => ({ sha: SHA }) }), /unavailable \(HTTP 302\)/],
+    ['a body that is not JSON', () => ({ status: 200, json: async () => { throw new SyntaxError('x'); } }), /unavailable \(SyntaxError\)/],
+    ['an empty body', () => ok(null), /unavailable \(no sha in the response\)/],
+    ['a body without a sha', () => ok({ version: 'v1.2.3' }), /unavailable \(no sha in the response\)/],
+  ])('retries after %s and passes when Stage recovers, but fails if it never does', async (_name, bad, shown) => {
+    // The bad answer comes third, so it must also reset the count.
+    const recovers = run({ stage: (poll) => (poll === 2 ? bad() : runs(SHA)) });
+    await recovers.result;
+    expect(recovers.stageFetch).toHaveBeenCalledTimes(3 + VERIFY_MATCHES);
+    expect(recovers.logs.join('\n')).toMatch(shown);
+    expect(recovers.logs.join('\n')).not.toContain('tok-SECRET-1');
+
+    const error = await run({ stage: bad }).result.then(() => '', (e: Error) => e.message);
+    expect(error).toMatch(shown);
+    expect(error).not.toContain('tok-SECRET-1');
+  });
+
+  it('keeps to the time limit when Stage is slow to answer', async () => {
+    const { result, elapsed } = run({ stage: () => ({ status: 504, json: async () => ({}) }), pollMs: 20_000 });
+    await expect(result).rejects.toThrow(/is not running/);
+    expect(elapsed()).toBeLessThanOrEqual(VERIFY_TIMEOUT_MS + 20_000);
+  });
+
+  it('finishes counting when the first match comes on the last poll', async () => {
+    const last = VERIFY_TIMEOUT_MS / VERIFY_WAIT_MS - 1;
+    const { result, stageFetch } = run({ stage: (poll) => runs(poll < last ? NEWER : SHA) });
+    await result;
+    expect(stageFetch).toHaveBeenCalledTimes(last + VERIFY_MATCHES);
+  });
+
+  it('sends no credentials to Stage and does not follow redirects', async () => {
+    const { result, stageFetch } = run();
+    await result;
+    for (const [, init] of stageFetch.mock.calls) {
+      expect(init).toMatchObject({ method: 'GET', redirect: 'manual' });
+      expect(init.signal).toBeInstanceOf(AbortSignal);
+      expect(init).not.toHaveProperty('headers');
+    }
+  });
+
+  it('redacts secrets that Stage or Coolify echo back', async () => {
+    const { result, logs } = run({
+      responses: [ok(), queued(QUEUED, 'dep-tok-SECRET-1')],
+      stage: () => runs('cfsecret-SECRET-3'),
+    });
+    const live = run({ stage: () => ok({ sha: SHA, version: 'v1 tok-SECRET-1' }) });
+    await live.result;
+    expect(live.logs.at(-1)).toContain('v1 ***');
+    const error = await result.then(() => '', (e: Error) => e.message);
+    for (const name of REQUIRED_SECRETS) expect([error, ...logs].join('\n')).not.toContain(configured[name]);
+  });
+
+  it('does not poll Stage when nothing was deployed', async () => {
+    const moved = run({ head: NEWER });
+    await moved.result;
+    expect(moved.stageFetch).not.toHaveBeenCalled();
+    const refused = run({ responses: [ok(), queued('Unauthorized')] });
+    await expect(refused.result).rejects.toThrow(/queued no deployment/);
+    expect(refused.stageFetch).not.toHaveBeenCalled();
   });
 });
 
@@ -444,8 +581,13 @@ describe('stage-image.yml', () => {
     expect(deployJob).not.toMatch(/^\s+if:/m);
   });
 
-  it('gives the deploy job room for the dedupe retries', () => {
-    expect(deployJob).toMatch(/timeout-minutes: 15\n/);
+  it('gives the deploy job room for the dedupe retries and the wait for Stage', () => {
+    const minutes = Number(deployJob.match(/timeout-minutes: (\d+)\n/)?.[1]);
+    expect(minutes * 60_000).toBeGreaterThan(MAX_RETRIES * RETRY_WAIT_MS + VERIFY_TIMEOUT_MS + 5 * 60_000);
+  });
+
+  it('checks the public Stage version endpoint', () => {
+    expect(deployJob).toMatch(/STAGE_VERSION_URL: https:\/\/stage\.feyijimi\.ng\/api\/version\n/);
   });
 
   it('passes the commit to the version step', () => {
