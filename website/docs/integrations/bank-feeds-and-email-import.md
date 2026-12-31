@@ -115,7 +115,7 @@ Both actions require the email import permission and are written to the audit lo
 
 Residio checks the connected mailbox every 5 minutes. Each run fetches, parses and matches new mail, posts the credits that pass every check in [The review queue](#the-review-queue) as payments, then queues every other transaction for review. It posts no expense or petty-cash entry. A change to the auto-process limit applies from the next run. Each run is recorded in the system action log. If imports stop appearing, confirm the job is running under **Settings → Cron Status** before assuming the Gmail connection has failed. See [Scheduled jobs](./scheduled-jobs).
 
-If Residio cannot store an email's text or a PDF attachment, it does not record that email. The import counts it as an error, and the next run tries it again.
+If Residio cannot store an email's text or a PDF attachment, it does not record that email. The import counts it as an error, and the next run tries it again. The last sync message on **Settings → Connections → Gmail Import** shows the reason. Correct the problem quickly: Residio looks back only a set number of days (7 by default) and does not import older emails.
 
 ## Troubleshooting
 

@@ -376,6 +376,9 @@ export async function runEmailFetch(
       messages.flatMap((m) => (m.id ? [m.id] : []))
     );
 
+    // Last reason why an email's files could not be stored
+    let storeFailure: string | null = null;
+
     // Process each message
     for (const messageRef of messages) {
       if (!messageRef.id) continue;
@@ -433,6 +436,7 @@ export async function runEmailFetch(
         // A recorded email is never fetched again, so recording it without its files would lose a
         // bank alert. Leave it unrecorded and the next run tries it again.
         if (storeError) {
+          storeFailure = storeError;
           await removeStoredFiles(storedPaths);
           throw new Error(`Failed to store email files: ${storeError}`);
         }
@@ -480,10 +484,15 @@ export async function runEmailFetch(
       emailsErrored: result.emailsErrored,
     });
 
+    // Without this, a revoked key looks like a quiet mailbox until the emails leave the look-back window
+    if (storeFailure && result.emailsFetched === 0) {
+      throw new Error(`No new email could be stored: ${storeFailure}`);
+    }
+
     // Update Gmail sync status
     await updateGmailSyncStatus({
       status: result.emailsErrored > 0 ? 'partial' : 'success',
-      message: `Fetched ${result.emailsFetched} emails, skipped ${result.emailsSkipped} duplicates`,
+      message: `Fetched ${result.emailsFetched} emails, skipped ${result.emailsSkipped} duplicates${storeFailure ? `. Some emails could not be stored: ${storeFailure}` : ''}`,
       emailsCount: result.emailsFetched,
     });
 

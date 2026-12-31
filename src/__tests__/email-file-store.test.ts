@@ -69,6 +69,13 @@ describe('with no R2 variables', () => {
     await expect(saveEmailFile('a', 'x', { contentType: 'text/plain', upsert: true })).rejects.toThrow('quota');
   });
 
+  it('throws when Supabase cannot read or delete a file', async () => {
+    bucket.download.mockResolvedValue({ data: null, error: { message: 'gone' } });
+    bucket.remove.mockResolvedValue({ error: { message: 'locked' } });
+    await expect(readEmailFile('a')).rejects.toThrow('gone');
+    await expect(removeEmailFiles(['a'])).rejects.toThrow('locked');
+  });
+
   it('says why a file that is in R2 cannot be read', async () => {
     await expect(readEmailFile('r2:imp/a.pdf')).rejects.toThrow('EMAIL_FILES_R2_* variables are not set');
     expect(bucket.download).not.toHaveBeenCalled();
@@ -133,6 +140,23 @@ describe('with R2 configured', () => {
     expect(message).toBe('Cloudflare R2 PUT failed: 403 AccessDenied');
   });
 
+  it('deletes the file after an unconfirmed save, so retries cannot pile up copies', async () => {
+    respond = (r) => {
+      if (r.method === 'PUT') throw new Error('connection lost');
+      return new Response(null, { status: 204 });
+    };
+    await expect(saveEmailFile('imp/a', 'x', { contentType: 'text/plain', upsert: true })).rejects.toThrow('connection lost');
+    expect(requests.map((r) => `${r.method} ${new URL(r.url).pathname}`)).toEqual(['PUT /mail/imp/a', 'DELETE /mail/imp/a']);
+  });
+
+  it('puts a time limit on every request', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(AbortSignal.abort(new Error('too slow')));
+    respond = (r) => { r.signal.throwIfAborted(); return new Response(null); };
+    await expect(readEmailFile('r2:a')).rejects.toThrow('too slow');
+    expect(timeout).toHaveBeenCalledWith(15_000);
+    timeout.mockRestore();
+  });
+
   it('gives up after a few tries when R2 keeps failing', async () => {
     respond = () => new Response(null, { status: 503 });
     await expect(readEmailFile('r2:a')).rejects.toThrow('GET failed: 503');
@@ -154,7 +178,7 @@ describe('settings check', () => {
     expect(message).not.toContain('SENTINEL');
   });
 
-  it.each(['http://acct.example.com', 'SENTINEL-not-a-url'])('refuses the endpoint %s without repeating it', async (endpoint) => {
+  it.each(['http://acct.example.com', 'SENTINEL-not-a-url', 'https://user:SENTINEL@x.example.com'])('refuses the endpoint %s without repeating it', async (endpoint) => {
     stubR2({ ...R2, EMAIL_FILES_R2_ENDPOINT: endpoint });
     expect(await messageOf(async () => assertEmailFileStoreConfigured())).toBe(
       'EMAIL_FILES_R2_ENDPOINT is not a valid https URL'

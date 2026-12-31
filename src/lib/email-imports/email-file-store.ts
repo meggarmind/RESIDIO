@@ -6,7 +6,8 @@
  * in R2, a path with no prefix is in Supabase. Reads and deletes follow the path, not the
  * configuration, so files stored before the switch keep working.
  *
- * Errors never carry a URL, key or secret: they end up in logs and on the import record.
+ * The errors raised here never repeat a setting's value or a response body: they end up in logs and
+ * on the import record.
  */
 
 import { AwsClient } from 'aws4fetch';
@@ -14,7 +15,7 @@ import { createAdminClient } from '@/lib/supabase/server';
 
 const SUPABASE_BUCKET = 'email-imports';
 const R2_PATH_PREFIX = 'r2:';
-const R2_TIMEOUT_MS = 30_000;
+const R2_TIMEOUT_MS = 15_000;
 
 const R2_VARIABLES = [
   'EMAIL_FILES_R2_ENDPOINT',
@@ -39,7 +40,7 @@ function readR2Config(): R2Config | null {
   if (missing.length > 0) {
     throw new Error(`Email file storage is not fully configured. Missing: ${missing.join(', ')}`);
   }
-  if (!URL.canParse(endpoint) || new URL(endpoint).protocol !== 'https:') {
+  if (!URL.canParse(endpoint) || new URL(endpoint).protocol !== 'https:' || new URL(endpoint).username) {
     throw new Error('EMAIL_FILES_R2_ENDPOINT is not a valid https URL');
   }
 
@@ -87,10 +88,17 @@ export async function saveEmailFile(
   const r2 = readR2Config();
   if (r2) {
     // R2 always overwrites. Callers build a new path for every stored email, so nothing is replaced.
-    await r2Request(r2, 'PUT', path, {
-      body: new Uint8Array(Buffer.from(body)),
-      headers: { 'Content-Type': options.contentType },
-    });
+    try {
+      await r2Request(r2, 'PUT', path, {
+        body: new Uint8Array(Buffer.from(body)),
+        headers: { 'Content-Type': options.contentType },
+      });
+    } catch (error) {
+      // R2 may have stored the file and lost the reply. The next run saves under a new path, so
+      // a file left here would never be found again, and each retry would add another.
+      await r2Request(r2, 'DELETE', path).catch(() => undefined);
+      throw error;
+    }
     return `${R2_PATH_PREFIX}${path}`;
   }
 

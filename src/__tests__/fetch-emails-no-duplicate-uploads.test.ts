@@ -159,7 +159,24 @@ describe('runEmailFetch never records an email whose files were not stored', () 
     // The first email fails; the second is still stored and recorded.
     expect(result).toMatchObject({ success: true, emailsFetched: 1, emailsErrored: 1, emailsSkipped: 0 });
     expect(calls.filter((c) => c === INSERT)).toHaveLength(1);
+    expect(mocks.updateGmailSyncStatus).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'partial', message: expect.stringContaining('storage down') })
+    );
     expect(remove.mock.calls.flatMap(([paths]) => paths)).toEqual(removed.map((f) => `${IMPORT_ID}/old/${f}`));
+  });
+
+  it('reports a failed run when no email could be stored, instead of a quiet mailbox', async () => {
+    const { calls, upload } = setup({});
+    upload.mockImplementation(async () => ({ error: { message: 'key revoked' } }) as never);
+
+    const result = await runEmailFetch('cron');
+
+    expect(result).toMatchObject({ success: false, emailsFetched: 0, emailsErrored: 2 });
+    expect(result.error).toContain('key revoked');
+    expect(calls).not.toContain(INSERT);
+    expect(mocks.updateGmailSyncStatus).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ status: 'error', message: expect.stringContaining('key revoked') })
+    );
   });
 
   it('stops before reading Gmail when the R2 settings are incomplete', async () => {
