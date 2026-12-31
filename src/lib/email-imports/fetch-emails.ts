@@ -1,7 +1,7 @@
 /**
  * Email fetching service
  *
- * Fetches emails from Gmail and stores them in Supabase Storage.
+ * Fetches emails from Gmail and stores their files (see email-file-store.ts for where).
  *
  * NOT a server action: this module deliberately has no 'use server' so it is
  * never registered as a client-callable endpoint (#488). The trigger is chosen
@@ -20,6 +20,11 @@ import {
   extractEmailBody,
   extractAttachments,
 } from '@/lib/email-imports/gmail-client';
+import {
+  assertEmailFileStoreConfigured,
+  removeEmailFiles,
+  saveEmailFile,
+} from '@/lib/email-imports/email-file-store';
 import { storeEmailAttachments } from '@/lib/email-imports/store-attachments';
 import { checkAlertSender, type SenderCheck } from '@/lib/email-imports/sender-check';
 import { updateGmailSyncStatus } from '@/lib/email-imports/gmail-sync-status';
@@ -98,7 +103,7 @@ function detectEmailType(
 }
 
 // ============================================================
-// Store Email in Supabase Storage
+// Store Email Files
 // ============================================================
 
 async function storeEmailContent(
@@ -119,7 +124,6 @@ async function storeEmailContent(
   attachmentPaths: Array<{ name: string; path: string; size: number; mimeType: string }>;
   error: string | null;
 }> {
-  const adminClient = await createAdminClient();
   const basePath = `${importId}/${messageId}`;
 
   let rawContentPath: string | null = null;
@@ -129,34 +133,24 @@ async function storeEmailContent(
     // Store raw email content (prefer HTML, fallback to text)
     const rawContent = content.html || content.text;
     if (rawContent) {
-      const contentPath = `${basePath}/content.${content.html ? 'html' : 'txt'}`;
-      const { error: contentError } = await adminClient.storage
-        .from('email-imports')
-        .upload(contentPath, rawContent, {
-          contentType: content.html ? 'text/html' : 'text/plain',
-          upsert: true,
-        });
-
-      if (!contentError) {
-        rawContentPath = contentPath;
-      } else {
-        console.error('Failed to upload email content:', contentError);
-      }
+      rawContentPath = await saveEmailFile(`${basePath}/content.${content.html ? 'html' : 'txt'}`, rawContent, {
+        contentType: content.html ? 'text/html' : 'text/plain',
+        upsert: true,
+      });
     }
 
     // Store attachments
-    const { stored, skipped } = await storeEmailAttachments(adminClient, basePath, attachments);
+    const { stored, skipped, error } = await storeEmailAttachments(basePath, attachments);
     attachmentPaths.push(...stored);
     for (const s of skipped) {
       console.error(`Skipped attachment ${s.name} for message ${messageId}: ${s.reason}`);
     }
 
-    return { rawContentPath, attachmentPaths, error: null };
+    return { rawContentPath, attachmentPaths, error };
   } catch (error) {
-    console.error('Failed to store email content:', error);
     return {
-      rawContentPath: null,
-      attachmentPaths: [],
+      rawContentPath,
+      attachmentPaths,
       error: error instanceof Error ? error.message : 'Failed to store email',
     };
   }
@@ -240,15 +234,11 @@ async function findImportedMessageIds(
   return new Set((data || []).map((row) => row.gmail_message_id));
 }
 
-/** Remove the files of a message whose record the database refused, since no row references them. */
-async function removeStoredFiles(
-  adminClient: ReturnType<typeof createAdminClient>,
-  paths: string[]
-): Promise<void> {
-  if (paths.length === 0) return;
-
-  const { error } = await adminClient.storage.from('email-imports').remove(paths);
-  if (error) {
+/** Remove the files of a message that has no record, since no row references them. */
+async function removeStoredFiles(paths: string[]): Promise<void> {
+  try {
+    await removeEmailFiles(paths);
+  } catch (error) {
     console.error('Failed to remove files of an unsaved email:', error);
   }
 }
@@ -349,6 +339,8 @@ export async function runEmailFetch(
   };
 
   try {
+    assertEmailFileStoreConfigured();
+
     // Calculate "since" date based on criteria or options
     const finalDaysBack = criteria.days_back || sinceDays;
     const sinceDate = new Date();
@@ -430,13 +422,20 @@ export async function runEmailFetch(
           }
         }
 
-        // Store in Supabase Storage
-        const { rawContentPath, attachmentPaths } = await storeEmailContent(
+        const { rawContentPath, attachmentPaths, error: storeError } = await storeEmailContent(
           importId,
           messageRef.id,
           body,
           attachmentsWithData
         );
+        const storedPaths = [...(rawContentPath ? [rawContentPath] : []), ...attachmentPaths.map((a) => a.path)];
+
+        // A recorded email is never fetched again, so recording it without its files would lose a
+        // bank alert. Leave it unrecorded and the next run tries it again.
+        if (storeError) {
+          await removeStoredFiles(storedPaths);
+          throw new Error(`Failed to store email files: ${storeError}`);
+        }
 
         // Create email message record
         const { error: messageError, rejected } = await createEmailMessage({
@@ -455,10 +454,7 @@ export async function runEmailFetch(
         });
 
         if (rejected) {
-          await removeStoredFiles(adminClient, [
-            ...(rawContentPath ? [rawContentPath] : []),
-            ...attachmentPaths.map((a) => a.path),
-          ]);
+          await removeStoredFiles(storedPaths);
         }
 
         if (messageError === 'duplicate') {
