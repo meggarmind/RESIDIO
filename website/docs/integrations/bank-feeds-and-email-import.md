@@ -8,7 +8,7 @@ residio_sources:
   - src/lib/parsers/**
   - src/actions/email-imports/**
   - src/app/(dashboard)/settings/email-integration/**
-residio_verified_commit: cb051ac
+residio_verified_commit: da7e357
 residio_verified_at: '2026-12-31'
 residio_app_version: '0.4.0'
 ---
