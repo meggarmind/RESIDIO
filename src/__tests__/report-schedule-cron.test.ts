@@ -16,6 +16,9 @@ const mocks = vi.hoisted(() => ({
   renderReportPdf: vi.fn(),
 }));
 
+vi.mock('@/lib/storage/upload-limits', () => ({
+  withUploadLimit: (_store: string, _bytes: number, upload: () => unknown) => upload(),
+}));
 vi.mock('@/lib/supabase/server', () => ({
   createAdminClient: () => ({
     from: (table: string) => {

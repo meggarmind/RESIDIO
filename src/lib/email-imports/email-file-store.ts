@@ -12,6 +12,7 @@
 
 import { AwsClient } from 'aws4fetch';
 import { createAdminClient } from '@/lib/supabase/server';
+import { withUploadLimit } from '@/lib/storage/upload-limits';
 
 const SUPABASE_BUCKET = 'email-imports';
 const R2_PATH_PREFIX = 'r2:';
@@ -91,24 +92,31 @@ export async function saveEmailFile(
   options: { contentType: string; upsert: boolean }
 ): Promise<string> {
   const r2 = readR2Config();
+  const size = Buffer.byteLength(body);
   if (r2) {
     // R2 always overwrites. Callers build a new path for every stored email, so nothing is replaced.
-    try {
-      await r2Request(r2, 'PUT', path, {
-        body: new Uint8Array(Buffer.from(body)),
-        headers: { 'Content-Type': options.contentType },
-      });
-    } catch (error) {
-      // R2 may have stored the file and lost the reply. The next run saves under a new path, so
-      // a file left here would never be found again, and each retry would add another.
-      await r2Request(r2, 'DELETE', path).catch(() => undefined);
-      throw error;
-    }
+    const { error } = await withUploadLimit('r2', size, async () => {
+      try {
+        await r2Request(r2, 'PUT', path, {
+          body: new Uint8Array(Buffer.from(body)),
+          headers: { 'Content-Type': options.contentType },
+        });
+        return { error: null };
+      } catch (error) {
+        // R2 may have stored the file and lost the reply. The next run saves under a new path, so
+        // a file left here would never be found again, and each retry would add another.
+        await r2Request(r2, 'DELETE', path).catch(() => undefined);
+        throw error;
+      }
+    });
+    if (error) throw new Error(error.message);
     return `${R2_PATH_PREFIX}${path}`;
   }
 
   const adminClient = await createAdminClient();
-  const { error } = await adminClient.storage.from(SUPABASE_BUCKET).upload(path, body, options);
+  const { error } = await withUploadLimit('supabase', size, () =>
+    adminClient.storage.from(SUPABASE_BUCKET).upload(path, body, options)
+  );
   if (error) throw new Error(error.message);
   return path;
 }

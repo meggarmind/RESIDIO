@@ -6,6 +6,9 @@ import { hasQueuedResidentSend, sendWhatsAppToResident } from '@/lib/whatsapp/re
 import { copyMessage, issueClearanceCertificate, retryClearanceCopy } from '@/lib/clearance/issue-certificate';
 import type { ClearanceCertificate } from '@/actions/residents/move-out-renter';
 
+vi.mock('@/lib/storage/upload-limits', () => ({
+  withUploadLimit: (_store: string, _bytes: number, upload: () => unknown) => upload(),
+}));
 vi.mock('@/lib/supabase/server', () => ({ createAdminClient: vi.fn() }));
 vi.mock('@/lib/audit/logger', () => ({ logAudit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('@react-pdf/renderer', () => ({ renderToBuffer: vi.fn().mockResolvedValue(Buffer.from('%PDF-certificate')) }));

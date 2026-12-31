@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ createAdminClient: vi.fn() }));
+const mocks = vi.hoisted(() => ({ createAdminClient: vi.fn(), withUploadLimit: vi.fn() }));
 vi.mock('@/lib/supabase/server', () => ({ createAdminClient: mocks.createAdminClient }));
+vi.mock('@/lib/storage/upload-limits', () => ({ withUploadLimit: mocks.withUploadLimit }));
 
 import {
   assertEmailFileStoreConfigured,
@@ -39,6 +40,7 @@ beforeEach(() => {
   bucket.upload.mockResolvedValue({ error: null });
   bucket.download.mockResolvedValue({ data: new Blob([pdf]), error: null });
   bucket.remove.mockResolvedValue({ error: null });
+  mocks.withUploadLimit.mockImplementation((_store: string, _bytes: number, upload: () => unknown) => upload());
   stubR2({});
 });
 afterEach(() => {
@@ -54,6 +56,20 @@ const messageOf = async (run: () => Promise<unknown>) => {
   }
   throw new Error('expected a rejection');
 };
+
+describe('the upload limit (#1511)', () => {
+  it.each([
+    ['supabase', {}],
+    ['r2', R2],
+  ])('counts the bytes for %s and stores nothing when refused', async (store, env) => {
+    stubR2(env);
+    mocks.withUploadLimit.mockResolvedValue({ error: { message: 'daily limit' } });
+    await expect(saveEmailFile('a.txt', '₦5', { contentType: 'text/plain', upsert: true })).rejects.toThrow('daily limit');
+    expect(mocks.withUploadLimit).toHaveBeenCalledWith(store, 4, expect.any(Function));
+    expect(requests).toHaveLength(0);
+    expect(bucket.upload).not.toHaveBeenCalled();
+  });
+});
 
 describe('with no R2 variables', () => {
   it('saves to the Supabase bucket and records the plain path', async () => {

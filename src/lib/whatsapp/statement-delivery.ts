@@ -14,6 +14,7 @@ import { sendWhatsAppMessage } from '@/lib/whatsapp/provider';
 import { resolveResidentOverride } from '@/lib/comms-override/resident-flag';
 import { getSponsoredHouses } from '@/lib/whatsapp/co-resident';
 import { earliestMoveIn, formatDay, formatNaira, maskEmail, offeredPeriods, PERIOD_LABELS, spaceOut, statementDates, type StatementPeriod } from '@/lib/whatsapp/assistant-format';
+import { withUploadLimit } from '@/lib/storage/upload-limits';
 
 /**
  * Statement PDF delivery for the WhatsApp Assistant (#804 decision 24, #917): every statement is a
@@ -148,7 +149,9 @@ export async function storeChatPdf(folder: string, input: ChatPdfInput, render: 
   if (error) throw error;
 
   const pdf = await render();
-  const upload = await createAdminClient().storage.from(MEDIA_BUCKET).upload(path, new Uint8Array(pdf), { contentType: 'application/pdf', upsert: true });
+  const upload = await withUploadLimit('supabase', pdf.length, () =>
+    createAdminClient().storage.from(MEDIA_BUCKET).upload(path, new Uint8Array(pdf), { contentType: 'application/pdf', upsert: true })
+  );
   if (upload.error) throw new Error(`Chat PDF upload failed: ${upload.error.message}`);
   return signedUrl(path);
 }

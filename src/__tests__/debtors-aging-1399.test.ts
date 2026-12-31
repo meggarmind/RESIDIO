@@ -11,6 +11,10 @@ import {
 import { isSummaryReport, type SummaryReportData } from '@/lib/reports/summary-report';
 import { reportRequestSchema, type ReportRequestFormData } from '@/lib/validators/reports';
 
+vi.mock('@/lib/storage/upload-limits', () => ({
+  withUploadLimit: (_store: string, _bytes: number, upload: () => unknown) => upload(),
+}));
+
 const DAY = 24 * 60 * 60 * 1000;
 const n = (v: unknown) => Number(String(v).replace(/,/g, ''));
 const daysAgo = (n: number) => new Date(Date.now() - n * DAY).toISOString().slice(0, 10);

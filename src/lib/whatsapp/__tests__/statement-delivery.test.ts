@@ -19,6 +19,9 @@ import {
 } from '@/lib/whatsapp/statement-delivery';
 import type { AccountStatementData } from '@/lib/billing/account-statement-data';
 
+vi.mock('@/lib/storage/upload-limits', () => ({
+  withUploadLimit: (_store: string, _bytes: number, upload: () => unknown) => upload(),
+}));
 vi.mock('@/lib/supabase/server', () => ({ createAdminClient: vi.fn() }));
 vi.mock('@react-pdf/renderer', () => ({ renderToBuffer: vi.fn().mockResolvedValue(Buffer.from('%PDF')) }));
 vi.mock('@/lib/pdf/account-statement', () => ({ AccountStatementPDF: vi.fn(() => null) }));

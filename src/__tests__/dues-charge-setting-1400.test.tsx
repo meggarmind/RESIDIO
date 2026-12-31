@@ -26,6 +26,9 @@ vi.mock('@/actions/reports/report-schedules', () => ({
   deleteGeneratedReport: vi.fn(), createReportVersion: vi.fn(), getReportVersionHistory: vi.fn(),
 }));
 vi.mock('@/hooks/use-billing', () => ({ useChargeCategories: () => h.charges }));
+vi.mock('@/lib/storage/upload-limits', () => ({
+  withUploadLimit: (_store: string, _bytes: number, upload: () => unknown) => upload(),
+}));
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn(), info: vi.fn() } }));
 
 import { ReportTypePicker, chargePayerLine } from '@/components/reports/report-type-picker';

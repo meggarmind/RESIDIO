@@ -10,6 +10,7 @@ import { loadRecipientGroups, sendableMembers, type RecipientGroupMember } from 
 import { formatDay } from '@/lib/whatsapp/assistant-format';
 import { hasQueuedResidentSend, sendWhatsAppToResident, type ResidentSendResult } from '@/lib/whatsapp/resident-send';
 import type { ClearanceCertificate } from '@/actions/residents/move-out-renter';
+import { withUploadLimit } from '@/lib/storage/upload-limits';
 
 /**
  * Issuing a clearance certificate (#816 decisions 20-22, 24): the PDF is saved to the permanent,
@@ -78,7 +79,9 @@ export async function issueClearanceCertificate(input: IssueCertificateInput): P
     createElement(ClearanceCertificatePDF, { certificate, variant: input.variant, destinationText: input.destinationText, ...estate }) as Parameters<typeof renderToBuffer>[0]
   );
 
-  const upload = await admin.storage.from(DOCUMENTS_BUCKET).upload(filePath, new Uint8Array(pdf), { contentType: 'application/pdf', upsert: false });
+  const upload = await withUploadLimit('supabase', pdf.length, () =>
+    admin.storage.from(DOCUMENTS_BUCKET).upload(filePath, new Uint8Array(pdf), { contentType: 'application/pdf', upsert: false })
+  );
   if (upload.error) throw new Error(`Certificate upload failed: ${upload.error.message}`);
 
   const { data: category } = await admin.from('document_categories').select('id').eq('name', CLEARANCE_CATEGORY).maybeSingle();

@@ -6,6 +6,7 @@ import { logAudit } from '@/lib/audit/logger';
 import { authorizePermission } from '@/lib/auth/authorize';
 import { PERMISSIONS } from '@/lib/auth/action-roles';
 import { MAX_LOGO_BYTES, SNIFFED_MIME, checkSizeCap, matchesAllowedType, type SniffedType } from '@/lib/uploads';
+import { withUploadLimit } from '@/lib/storage/upload-limits';
 
 // PNG and JPEG only: SVG can carry script and the logos bucket is public, and WebP does not render in PDFs or every email client (#1202).
 const ALLOWED_LOGO_TYPES: ReadonlyArray<SniffedType> = ['png', 'jpeg'];
@@ -73,13 +74,16 @@ export async function uploadEstateLogo(formData: FormData): Promise<UploadLogoRe
   const filePath = `estate-logo-${globalThis.crypto.randomUUID()}.${LOGO_EXTENSION[validation.type]}`;
 
   // Upload to Supabase Storage (using 'logos' bucket)
-  const { error: uploadError } = await supabase.storage
-    .from('logos')
-    .upload(filePath, file, {
-      contentType: SNIFFED_MIME[validation.type],
-      cacheControl: '3600',
-      upsert: false,
-    });
+  const contentType = SNIFFED_MIME[validation.type];
+  const { error: uploadError } = await withUploadLimit('supabase', file.size, () =>
+    supabase.storage
+      .from('logos')
+      .upload(filePath, file, {
+        contentType,
+        cacheControl: '3600',
+        upsert: false,
+      })
+  );
 
   if (uploadError) {
     console.error('Logo upload error:', uploadError);
