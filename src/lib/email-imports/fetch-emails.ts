@@ -214,6 +214,45 @@ async function createEmailMessage(params: {
 }
 
 // ============================================================
+// Duplicate Protection
+// ============================================================
+
+/**
+ * Gmail returns every email in the look-back window on each run, so an email is normally listed
+ * again long after it was imported. Check before downloading or uploading anything: files are
+ * stored under a new import folder each run, so a late check leaves a full copy behind every time.
+ * Throws when the lookup fails, so the run stops instead of storing copies it cannot rule out.
+ */
+async function findImportedMessageIds(
+  adminClient: ReturnType<typeof createAdminClient>,
+  messageIds: string[]
+): Promise<Set<string>> {
+  const { data, error } = await adminClient
+    .from('email_messages')
+    .select('gmail_message_id')
+    .in('gmail_message_id', messageIds);
+
+  if (error) {
+    throw new Error(`Failed to check for already imported emails: ${error.message}`);
+  }
+
+  return new Set((data || []).map((row) => row.gmail_message_id));
+}
+
+/** Remove the files of a message whose record was not saved, since nothing will ever reference them. */
+async function removeStoredFiles(
+  adminClient: ReturnType<typeof createAdminClient>,
+  paths: string[]
+): Promise<void> {
+  if (paths.length === 0) return;
+
+  const { error } = await adminClient.storage.from('email-imports').remove(paths);
+  if (error) {
+    console.error('Failed to remove files of an unsaved email:', error);
+  }
+}
+
+// ============================================================
 // Main: Fetch New Emails
 // ============================================================
 
@@ -339,9 +378,19 @@ export async function runEmailFetch(
       return result;
     }
 
+    const importedIds = await findImportedMessageIds(
+      adminClient,
+      messages.flatMap((m) => (m.id ? [m.id] : []))
+    );
+
     // Process each message
     for (const messageRef of messages) {
       if (!messageRef.id) continue;
+
+      if (importedIds.has(messageRef.id)) {
+        result.emailsSkipped++;
+        continue;
+      }
 
       try {
         // Get full message content
@@ -402,6 +451,13 @@ export async function runEmailFetch(
           // Read by the scheduled auto-record step (#1340); a failed check keeps the alert in review.
           senderCheck: checkAlertSender(message.payload?.headers, metadata.from),
         });
+
+        if (messageError) {
+          await removeStoredFiles(adminClient, [
+            ...(rawContentPath ? [rawContentPath] : []),
+            ...attachmentPaths.map((a) => a.path),
+          ]);
+        }
 
         if (messageError === 'duplicate') {
           result.emailsSkipped++;
