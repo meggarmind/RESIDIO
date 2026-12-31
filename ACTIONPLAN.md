@@ -11,7 +11,7 @@ Status: IN PROGRESS
 
 | Area | Status |
 | --- | --- |
-| Production | Release v2.3.0 (8 November 2026) is the latest release, and its migrations are on Residio_Prod. Residio_Prod has its configuration but no houses, residents or invoices yet. |
+| Production | The Prod app runs **v2.0.0** (24 October 2026). The latest release is v2.3.0 (8 November 2026): its migrations are on Residio_Prod, but the app was not deployed. Residio_Prod has its configuration but no houses, residents or invoices yet. |
 | Stage | Runs v2.3.4-dev: v2.3.0 plus #1501, #1503, #1510 and #1512. |
 | Availability | Both apps are restricted by the Supabase Free plan's storage limit (#1500). The cause is fixed and the extra files are deleted. The restriction should lift when the billing cycle resets on 4 January 2027. The owner decided to stay on the Free plan. |
 
@@ -19,6 +19,7 @@ Status: IN PROGRESS
 
 - [ ] 4 January 2027: confirm that both apps reach the database again, find daily jobs that need a catch-up run, and confirm that a real import email is stored in Cloudflare R2 (#1502).
 - [ ] #1513 Store payment receipts and resident documents in Cloudflare R2. Approved by the owner; starts after the check above passes.
+- [ ] Deploy v2.3.0 to Prod in Coolify, or go straight to the next release.
 - [ ] Next release (`stage` to `master`): apply `20261231230000_storage_upload_limits_and_log_cleanup` to Residio_Prod **before** the Prod deploy, or every upload is refused.
 - [ ] Go-live: the owner loads houses, residents and financial history into Residio_Prod, then switches `auto_generate_invoices` back on there.
 - [ ] Reports programme #1396: #1401 (occupancy) and #1405 (security, PR #1473 open) remain. #1472 changes who can open saved reports and is still in the backlog.

@@ -907,8 +907,8 @@ encrypts data at rest: losing it loses that data, so it belongs in the password 
 - **Closed since this plan was written** (checked 31 Dec 2026): #269 (production set-up), #415 (backups
   and stage keep-awake), #399, #713 and #718 (scheduled tasks and the communications override), #280
   (configuration copied to Prod) and #282 (cut-over).
-- **Residio_Prod holds no houses, residents or invoices yet.** Its schema is at v2.3.0. Loading them is
-  the owner's separate task. Switch `auto_generate_invoices` back on in Prod after that.
+- **Residio_Prod holds no houses, residents or invoices yet.** Its schema is at v2.3.0, but the
+  Prod app still runs v2.0.0. Loading the data is the owner's separate task. Switch `auto_generate_invoices` back on in Prod after that.
 - **Both apps are restricted by Supabase until the billing cycle resets on 4 January 2027** (#1500). See
   "Free-plan limits".
 - Migration `20261231230000_storage_upload_limits_and_log_cleanup` is on Residio_Stage only. Apply it to
