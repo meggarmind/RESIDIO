@@ -117,6 +117,15 @@ describe('a whole run', () => {
     expect(emailText(fetchImpl)).toContain(`${name} is not set`);
   });
 
+  it('never prints a part of a connection string that psql cannot read', async () => {
+    const fetchImpl = supabase(200);
+    const url = 'postgresql://user:s3cret/part@host:54x/db';
+    await expect(main({ ...env, PROD_DB_URL: url, STAGE_DB_URL: url }, { fetchImpl })).resolves.toBe(1);
+    const printed = JSON.stringify(vi.mocked(console.log).mock.calls) + emailText(fetchImpl);
+    expect(printed).toContain('Could not measure Prod');
+    expect(printed).not.toMatch(/s3cret|part@host|54x/);
+  });
+
   it('fails when a database cannot be read, and still reports the other one', async () => {
     const fetchImpl = supabase(200);
     const partial = async (name: string) => {

@@ -56,7 +56,7 @@ describe('withUploadLimit', () => {
     expect(released()).toHaveLength(1);
   });
 
-  it('keeps a job that loops for a month inside the 10 GB of Cloudflare R2', () => {
+  it('keeps one environment that loops for a month inside the 10 GB of Cloudflare R2', () => {
     expect(UPLOAD_LIMITS.r2.bytesPerDay * 31).toBeLessThanOrEqual(7_000_000_000);
     expect(UPLOAD_LIMITS.r2.filesPerDay * 31 * 2).toBeLessThan(1_000_000);
   });
@@ -73,7 +73,7 @@ describe('upload call sites', () => {
   );
 
   // `deps.upload` in report-proof.ts is the injected function whose real body is itself wrapped.
-  const anyUpload = /(?<!\bdeps)\s*\.(?:upload|uploadToSignedUrl|createSignedUploadUrl)\(/g;
+  const anyUpload = /(?<!\bdeps)\s*\.(?:upload|uploadToSignedUrl|createSignedUploadUrl)\(|\.storage\s*\.from\(.*?\)\s*\.(?:update|copy)\(/g;
   const wrappedUpload = /withUploadLimit\('supabase', [^;]*?=>\s*\w+(?:\(\))?\s*\.storage\s*\.from\([^)]*\)\s*\.upload\(/g;
   const unwrapped = (code: string) => [...code.matchAll(anyUpload)].length - [...code.matchAll(wrappedUpload)].length;
 
@@ -93,6 +93,8 @@ describe('upload call sites', () => {
     `const bucket = s.storage.from('x'); await bucket.upload(p, f)`,
     `await s.storage.from(name(1)).upload(p, f)`,
     `await s.storage.from('x').createSignedUploadUrl(p)`,
+    `await s.storage.from('x').update(p, f)`,
+    `await s.storage.from('x').copy(p, q)`,
   ])('notices an upload without the limit: %s', (code) => {
     expect(unwrapped(code)).toBe(1);
   });
