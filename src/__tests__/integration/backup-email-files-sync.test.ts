@@ -55,10 +55,10 @@ describe('files-sync.sh <env> email', () => {
     expect(r.calls).toEqual([]);
   });
 
-  it('fails when only some settings are present', () => {
-    const r = run(['prod', 'email'], { ...EMAIL, EMAIL_FILES_R2_SECRET_ACCESS_KEY: '' });
+  it.each(Object.keys(EMAIL))('fails when only %s is missing', (name) => {
+    const r = run(['prod', 'email'], { ...EMAIL, [name]: '' });
     expect(r.status).toBe(1);
-    expect(r.output).toContain('EMAIL_FILES_R2_SECRET_ACCESS_KEY is not set');
+    expect(r.output).toContain(`${name} is not set`);
     expect(r.calls).toEqual([]);
   });
 
@@ -70,6 +70,9 @@ describe('files-sync.sh <env> email', () => {
       /^sync EMAILFILES:mail FILESCRYPT:current --backup-dir FILESCRYPT:deleted\/\d{4}-\d\d-\d\d .*=> R2:backups\/files\/prod-email$/
     );
     expect(r.output).not.toContain('SENTINEL');
+    // Old deleted/ folders are purged and the bucket size is checked, as for the Supabase mirror.
+    expect(r.calls.some((c) => c.startsWith('lsd FILESCRYPT:deleted'))).toBe(true);
+    expect(r.calls.some((c) => c.startsWith('size R2:backups'))).toBe(true);
   });
 
   it('does not sync when the source cannot be listed', () => {

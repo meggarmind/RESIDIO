@@ -84,7 +84,9 @@ jobs:
         run: bash scripts/backup/files-sync.sh prod
 
       # Prints a notice and does nothing while the PROD_EMAIL_FILES_R2_* secrets are unset.
+      # Runs even if a Supabase step failed: this bucket does not depend on Supabase.
       - name: Sync email import files to encrypted mirror
+        if: ${{ !cancelled() }}
         run: bash scripts/backup/files-sync.sh prod email
 
   stage:

@@ -583,7 +583,9 @@ How it behaves:
 - A stored path that starts with `r2:` is in R2; any other path is in Supabase. Files stored before
   the switch stay in Supabase and still open, so nothing has to be copied.
 - If an email's text or a PDF cannot be saved, the email is not recorded and the next fetch tries it
-  again. Other attachments are never read back, so a failure to store one is only logged.
+  again. Other attachments are never read back, so a failure to store one is only logged. When no
+  new email can be stored, the import is marked failed and Gmail Import shows the reason. Fix it
+  within the look-back window (7 days by default): older emails are no longer listed.
 - **Do not remove the variables while an import still waits to be parsed**: its R2 files cannot be
   read without them.
 
