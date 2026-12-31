@@ -3,6 +3,7 @@ import { createAdminClient } from '@/lib/supabase/server';
 import { resolveWhatsAppConfig } from '@/lib/whatsapp/config';
 import { downloadWahaMedia, type WahaMediaDownload } from '@/lib/whatsapp/providers/waha';
 import type { WhatsAppInboundMedia } from '@/lib/whatsapp/types';
+import { withUploadLimit } from '@/lib/storage/upload-limits';
 
 /**
  * The receipt a resident sends in "Report a payment" over WAHA (#1455): checked, downloaded from WAHA
@@ -46,8 +47,9 @@ const defaultDeps: ReportProofDeps = {
   },
   download: (config, mediaUrl, maxBytes) => downloadWahaMedia(config, mediaUrl, maxBytes),
   async upload(path, bytes, contentType) {
-    const { error } = await createAdminClient().storage.from(PAYMENT_PROOFS_BUCKET).upload(path, bytes, { contentType, upsert: false });
-    return { error };
+    return withUploadLimit('supabase', bytes.length, () =>
+      createAdminClient().storage.from(PAYMENT_PROOFS_BUCKET).upload(path, bytes, { contentType, upsert: false })
+    );
   },
   newId: randomUUID,
 };

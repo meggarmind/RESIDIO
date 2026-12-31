@@ -1,4 +1,5 @@
 import { createAdminClient } from '@/lib/supabase/server';
+import { withUploadLimit } from '@/lib/storage/upload-limits';
 
 export async function storeReportPdf(
   reportType: string,
@@ -8,9 +9,11 @@ export async function storeReportPdf(
   const supabase = createAdminClient();
   const fileName = `${reportType}-${Date.now()}.pdf`;
 
-  const { error: uploadError } = await supabase.storage
-    .from('report-pdfs')
-    .upload(fileName, buffer, { contentType: 'application/pdf' });
+  const { error: uploadError } = await withUploadLimit('supabase', buffer.length, () =>
+    supabase.storage
+      .from('report-pdfs')
+      .upload(fileName, buffer, { contentType: 'application/pdf' })
+  );
 
   if (uploadError) throw new Error(`Failed to store PDF: ${uploadError.message}`);
 

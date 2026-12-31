@@ -1,0 +1,59 @@
+# Daily check that Residio stays inside the Supabase Free and Cloudflare R2 limits (#1511).
+#
+# Fails, and emails the owner through Resend, when a limit is close, a job stores too many files,
+# or Supabase is already blocking a project. Before this existed, both projects were blocked for
+# seven weeks (#1500) with no alert. Limits, alert levels and what to do:
+# docs/deployment/hosting-plan.md, "Free-plan limits".
+#
+# SECURITY NOTE: no untrusted input. Secrets reach the scripts as environment variables only. A PR
+# that changes these files runs the check without the alert email; a fork PR has no secrets and is skipped.
+
+name: Quota Watch
+
+on:
+  schedule:
+    - cron: '7 5 * * *'
+  workflow_dispatch:
+  pull_request:
+    branches: [stage, master]
+    paths:
+      - 'scripts/quota-watch.mjs'
+      - '.github/workflows/quota-watch.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check free-plan limits
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      R2_BUCKET: ${{ secrets.R2_BUCKET }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Install PostgreSQL 17 client, age and rclone
+        run: bash scripts/backup/install-tools.sh
+
+      # A failure here leaves the value empty, and the next step reports it with the rest.
+      - name: Measure the R2 backup bucket
+        run: |
+          json="$(. scripts/backup/r2-env.sh && rclone size "R2:${R2_BUCKET}" --json)" || json=''
+          echo "BACKUP_BUCKET_JSON=${json}" >> "$GITHUB_ENV"
+
+      - name: Check limits
+        env:
+          PROD_DB_URL: ${{ secrets.PROD_DB_URL }}
+          STAGE_DB_URL: ${{ secrets.STAGE_DB_URL }}
+          REF_PROD: ${{ vars.SUPABASE_PROJECT_REF_PROD }}
+          REF_STAGE: ${{ vars.SUPABASE_PROJECT_REF_STAGE }}
+          ALERT_RESEND_API_KEY: ${{ github.event_name != 'pull_request' && secrets.ALERT_RESEND_API_KEY || '' }}
+          ALERT_EMAIL_FROM: ${{ secrets.ALERT_EMAIL_FROM }}
+          ALERT_EMAIL_TO: ${{ secrets.ALERT_EMAIL_TO }}
+        run: node scripts/quota-watch.mjs

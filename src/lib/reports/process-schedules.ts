@@ -15,6 +15,7 @@ import { sendEmail, getEstateEmailSettings } from '@/lib/email/send-email';
 import { ScheduledReportEmail } from '@/emails/scheduled-report';
 import { logAudit } from '@/lib/audit/logger';
 import { REPORT_TYPE_LABELS, getDateRangeFromPreset, resolveRetiredReport, type ReportRequestFormData } from '@/lib/validators/reports';
+import { withUploadLimit } from '@/lib/storage/upload-limits';
 
 const formatEmailDate = (iso: string) =>
   new Date(iso).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
@@ -88,7 +89,9 @@ export async function processDueSchedules(): Promise<{ processed: number; failed
 
       // Store in archive
       const fileName = `${params.reportType}-${new Date().toISOString().split('T')[0]}-${Date.now()}.pdf`;
-      const { error: uploadError } = await supabase.storage.from('report-pdfs').upload(fileName, buffer, { contentType: 'application/pdf' });
+      const { error: uploadError } = await withUploadLimit('supabase', buffer.length, () =>
+        supabase.storage.from('report-pdfs').upload(fileName, buffer, { contentType: 'application/pdf' })
+      );
       if (uploadError) throw new Error(`PDF archive upload failed: ${uploadError.message}`);
 
         const { error: archiveError } = await supabase

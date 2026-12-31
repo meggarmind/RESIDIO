@@ -199,16 +199,18 @@ export async function getGmailClient(): Promise<gmail_v1.Gmail | null> {
 }
 
 /**
- * The address of the active Gmail connection, or null when none is connected.
+ * The address of the active Gmail connection, or null when none is connected. Throws when the
+ * database does not answer, so an outage is not reported as "Gmail not connected" (#1511).
  */
 export async function getActiveGmailAddress(): Promise<string | null> {
   const supabase = await createAdminClient();
 
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('gmail_oauth_credentials')
     .select('email_address')
     .eq('is_active', true)
     .maybeSingle();
+  if (error) throw new Error(`Failed to read the Gmail connection: ${error.message}`);
 
   return data?.email_address ?? null;
 }

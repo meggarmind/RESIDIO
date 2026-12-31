@@ -15,6 +15,9 @@ const mocks = vi.hoisted(() => ({
   updateGmailSyncStatus: vi.fn(),
 }));
 
+vi.mock('@/lib/storage/upload-limits', () => ({
+  withUploadLimit: (_store: string, _bytes: number, upload: () => unknown) => upload(),
+}));
 vi.mock('@/lib/supabase/server', () => ({
   createServerSupabaseClient: vi.fn(),
   createAdminClient: mocks.createAdminClient,

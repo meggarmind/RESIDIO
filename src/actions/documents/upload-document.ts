@@ -11,6 +11,7 @@ import { authorizePermission } from '@/lib/auth/authorize';
 import { PERMISSIONS } from '@/lib/auth/action-roles';
 import { logAudit } from '@/lib/audit/logger';
 import { idOrParentFilterStrict } from '@/lib/postgrest-filter';
+import { withUploadLimit } from '@/lib/storage/upload-limits';
 
 type UploadDocumentResponse = {
   data: DocumentWithRelations | null;
@@ -94,13 +95,15 @@ export async function uploadDocument(formData: FormData): Promise<UploadDocument
   const filePath = generateFilePath(file.name, file.type);
 
   // Upload to Supabase Storage
-  const { error: uploadError } = await supabase.storage
-    .from('documents')
-    .upload(filePath, file, {
-      contentType: file.type,
-      cacheControl: '3600',
-      upsert: false,
-    });
+  const { error: uploadError } = await withUploadLimit('supabase', file.size, () =>
+    supabase.storage
+      .from('documents')
+      .upload(filePath, file, {
+        contentType: file.type,
+        cacheControl: '3600',
+        upsert: false,
+      })
+  );
 
   if (uploadError) {
     console.error('Storage upload error:', uploadError);
@@ -245,13 +248,15 @@ export async function uploadDocumentVersion(
   const filePath = generateFilePath(file.name, file.type);
 
   // Upload to Supabase Storage
-  const { error: uploadError } = await supabase.storage
-    .from('documents')
-    .upload(filePath, file, {
-      contentType: file.type,
-      cacheControl: '3600',
-      upsert: false,
-    });
+  const { error: uploadError } = await withUploadLimit('supabase', file.size, () =>
+    supabase.storage
+      .from('documents')
+      .upload(filePath, file, {
+        contentType: file.type,
+        cacheControl: '3600',
+        upsert: false,
+      })
+  );
 
   if (uploadError) {
     console.error('Storage upload error:', uploadError);

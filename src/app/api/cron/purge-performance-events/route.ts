@@ -20,6 +20,7 @@ async function runPurge(run: SystemLogRun) {
     from(table: string): {
       delete(options: { count: 'exact' }): { lt(column: string, value: string): PromiseLike<{ count: number | null; error: { message: string } | null }> };
     };
+    rpc(fn: 'purge_operational_logs'): PromiseLike<{ data: Record<string, number> | null; error: { message: string } | null }>;
   };
   const { count, error } = await client.from('performance_events').delete({ count: 'exact' }).lt('occurred_at', cutoff);
   if (error) {
@@ -27,5 +28,13 @@ async function runPurge(run: SystemLogRun) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
   run.summary = { deleted: count ?? 0, retentionDays: RETENTION_DAYS };
-  return NextResponse.json({ success: true, deleted: count ?? 0 });
+
+  // System action log rows and empty scheduled email imports, which every cron run adds to (#1511).
+  const logs = await client.rpc('purge_operational_logs');
+  if (logs.error) {
+    run.error = logs.error.message;
+    return NextResponse.json({ error: logs.error.message }, { status: 500 });
+  }
+  run.summary = { ...run.summary, ...logs.data };
+  return NextResponse.json({ success: true, deleted: count ?? 0, ...logs.data });
 }

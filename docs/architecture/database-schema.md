@@ -194,6 +194,7 @@ supabase/
 | `house_ownership_history` | Property ownership transition history |
 | `two_factor_audit_log` | Two-factor authentication audit events |
 | `performance_events` | Admin load-time telemetry; server-written, kept 30 days (`/api/cron/purge-performance-events`) |
+| `storage_upload_usage` | Files and bytes uploaded per store and UTC day, for the upload limits (`src/lib/storage/upload-limits.ts`); service role only |
 
 ---
 

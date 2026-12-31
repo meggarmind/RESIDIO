@@ -205,7 +205,7 @@ node -e "fetch('http://127.0.0.1:3000/api/cron/process-notifications',{headers:{
 | 120 s | `whatsapp-waha-reconcile` | New route (#1262): at most 3 WAHA message-store reads (15 s timeout each) plus the Assistant reply for any message the webhook missed. It does nothing unless WAHA is the active provider. Nothing runs it until the owner creates this Coolify task. |
 | 120 s | `whatsapp-waha-group-sync` | New route (#1325): one participant read of the estate group (15 s timeout), at most one `groups/refresh` a day, and one LID lookup (10 s timeout, 10 at a time) for each member whose number is not yet stored. It does nothing unless WAHA is the active provider and an estate group is chosen. Nothing runs it until the owner creates this Coolify task. |
 | 120 s | `whatsapp-admin-weekly` | New route (#1298): two reads over the past 7 days and one email per active Chairman. It runs Monday 07:00 Lagos time and covers the 7 whole Lagos days before it (Monday to Sunday). It answers HTTP 500 (logged as a failure, so the Coolify task fails) when no active Chairman has an email address. Nothing runs it until the owner creates this Coolify task. |
-| 60 s | `purge-performance-events` | New route (#957): one `DELETE ... WHERE occurred_at < now() - 30 days` on `performance_events`. Nothing runs it until the owner creates this Coolify task. |
+| 60 s | `purge-performance-events` | New route (#957): one `DELETE ... WHERE occurred_at < now() - 30 days` on `performance_events`, then `purge_operational_logs()` (#1511). Nothing runs it until the owner creates this Coolify task. |
 | 60 s | `whatsapp-retention` | **Previously undeclared.** Four bulk `DELETE ... WHERE <timestamp> < cutoff` statements run in parallel (`src/lib/whatsapp/retention.ts`) and nothing else; it runs daily so the backlog is small. Anything near 60 s means something is wrong. |
 
 A timeout aborts the caller, **not** the server-side work: the route handler keeps running in the
@@ -345,7 +345,50 @@ policy. That is weeks of the highest-risk work in this repo, to solve a problem 
 | Prod pauses after ~7 days idle | Daily cron routes plus the nightly backup keep it active (verify after go-live) | $0 |
 | Stage pauses | Weekly GitHub Actions query, or unpause by hand when needed | $0 |
 | No backups on the free plan | Nightly backup workflow below | $0 |
-| 500 MB DB / 1 GB storage limits | Stage uses 35 MB and ~9 MB; ample headroom for one estate | $0 |
+| Database, storage, egress and R2 limits | Upload limits in the app, daily clean-up and the daily Quota Watch check: see "Free-plan limits" below | $0 |
+
+## Free-plan limits
+
+Checked against the providers' pages on 31 Dec 2026 (#1511). Supabase adds Prod and Stage together
+and, after a one-time grace period, blocks **both** (HTTP 402 on every request) when any one limit is
+passed. The block ends at the start of the next billing cycle, and only if **every** metric is then
+under its limit. Cloudflare R2 does not block: it bills the use above the free tier.
+
+| Limit | Free amount | What uses it | Guard |
+|---|---|---|---|
+| Supabase database size | 500 MB, all projects together, averaged over the billing cycle | Business data, logs, one row per stored file, and space left by deleted rows | Daily clean-up; Quota Watch at 60% |
+| Supabase file storage | 1 GB, all projects together, averaged over the cycle | Documents, receipts, report PDFs, logo, old email files | 400 MB per environment, enforced on upload; Quota Watch at 60% |
+| Supabase egress | 5 GB a month, plus 5 GB cached | App traffic, file downloads, and the database backups, which go through the pooler | Quota Watch at 50% for backups only. App traffic cannot be read from here: see the Usage page |
+| Supabase pause | 7 days without activity | A stopped server | Nightly (Prod) and weekly (Stage) backups; Quota Watch queries both every day |
+| Supabase Auth emails | A few an hour on the built-in sender | Password reset, sign-up confirmation | None in the app: set custom SMTP in the Supabase dashboard |
+| Cloudflare R2 storage | 10 GB-month, whole account | Database dumps, file mirror, WhatsApp session backup, email files | Retention, the backup size check, and Quota Watch at 70% |
+| Cloudflare R2 operations | 1 million writes and 10 million reads a month | Email files, backups | 1,000 email files a day per environment |
+
+**Upload limits.** Every upload goes through `withUploadLimit` (`src/lib/storage/upload-limits.ts`),
+which counts it in `storage_upload_usage` first: at most 1,000 files and 200 MB a day per store and
+environment, and 400 MB in total in Supabase. An upload over a limit fails with a message that says
+why. An email whose files are refused is not recorded, so a later run stores it, if it is still inside
+the look-back window. `upload-limits-1511.test.ts` fails when a new upload skips the limit.
+
+**Daily clean-up.** The `purge-performance-events` task also calls `purge_operational_logs()`: system
+action log rows over 90 days, and scheduled email imports over 30 days that found no email.
+
+**Quota Watch** (`.github/workflows/quota-watch.yml`, daily 05:07 UTC). It reads both databases
+directly, so it works while Supabase blocks the apps. It fails, and emails `ALERT_EMAIL_TO`, when a
+limit is close, a project stored more than 1,000 files in 24 hours, or Supabase answers 402 or not at
+all. The R2 figure counts every email file ever stored, so it can be higher than the real one.
+
+What to do on an alert:
+
+- **Database size**: find the largest tables with `pg_total_relation_size`. After a mass delete, the
+  space stays in the table until `VACUUM (FULL, ANALYZE) <table>` runs. It locks the table for a few
+  seconds. On 31 Dec 2026 `storage.objects` held 814 MB for 775 files; this brought it to 1.4 MB.
+- **File storage or new files**: group `storage.objects` by `bucket_id` and day to find the job. Delete
+  files through the Storage API, never with SQL, then vacuum `storage.objects`.
+- **Backup egress**: back up Prod less often, or move to a paid plan. The estimate is the size of the
+  tables times 31 nightly Prod and 5 weekly Stage dumps.
+- **HTTP 402**: open [Usage](https://supabase.com/dashboard/org/_/usage), bring every metric under its
+  limit, and wait for the next billing cycle or upgrade.
 
 ## Backup plan (GitHub Actions -> Cloudflare R2)
 

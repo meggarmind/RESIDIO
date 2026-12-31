@@ -12,6 +12,9 @@ const mocks = vi.hoisted(() => ({
   createServerSupabaseClient: vi.fn(),
 }));
 
+vi.mock('@/lib/storage/upload-limits', () => ({
+  withUploadLimit: (_store: string, _bytes: number, upload: () => unknown) => upload(),
+}));
 vi.mock('@/lib/auth/authorize', () => ({ authorizePermission: mocks.authorizePermission }));
 vi.mock('@/lib/audit/logger', () => ({
   logAudit: mocks.logAudit,
