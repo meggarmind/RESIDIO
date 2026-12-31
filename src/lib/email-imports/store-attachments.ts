@@ -1,5 +1,5 @@
 /**
- * Store inbound email attachments in the email-imports bucket (#467).
+ * Store inbound email attachments (#467), in the store chosen by email-file-store (#1502).
  *
  * Attachment names come from an email any outside sender controls, so they are
  * never used as storage paths. The object name is server-generated, the
@@ -7,6 +7,7 @@
  * magic-byte signature, size is capped, and nothing is overwritten (no upsert).
  */
 
+import { saveEmailFile } from '@/lib/email-imports/email-file-store';
 import {
   MAX_EMAIL_ATTACHMENT_BYTES,
   SNIFFED_MIME,
@@ -33,23 +34,19 @@ export interface StoredAttachment {
   mimeType: string;
 }
 
-interface StorageUploader {
-  storage: {
-    from: (bucket: string) => {
-      upload: (
-        path: string,
-        body: Buffer,
-        options: { contentType: string; upsert: boolean }
-      ) => PromiseLike<{ error: { message: string } | null }>;
-    };
-  };
-}
-
+/**
+ * `error` is set, and the rest left unstored, when a PDF could not be saved. Transactions are read
+ * from PDFs, so the caller must not record the email without it. Other file types are never read
+ * back, and Supabase's bucket refuses spreadsheets, so a failed save only skips them.
+ */
 export async function storeEmailAttachments(
-  client: StorageUploader,
   basePath: string,
   attachments: InboundAttachment[]
-): Promise<{ stored: StoredAttachment[]; skipped: Array<{ name: string; reason: string }> }> {
+): Promise<{
+  stored: StoredAttachment[];
+  skipped: Array<{ name: string; reason: string }>;
+  error: string | null;
+}> {
   const stored: StoredAttachment[] = [];
   const skipped: Array<{ name: string; reason: string }> = [];
 
@@ -82,17 +79,15 @@ export async function storeEmailAttachments(
 
     // Trust the sniffed type, not the sender-declared MIME type.
     const contentType = SNIFFED_MIME[sniffed];
-    const { error } = await client.storage
-      .from('email-imports')
-      .upload(path, attachment.data, { contentType, upsert: false });
-
-    if (error) {
-      skipped.push({ name: displayName, reason: error.message });
-      continue;
+    try {
+      const storedPath = await saveEmailFile(path, attachment.data, { contentType, upsert: false });
+      stored.push({ name: displayName, path: storedPath, size: attachment.data.length, mimeType: contentType });
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : 'Failed to store attachment';
+      if (sniffed === 'pdf') return { stored, skipped, error: reason };
+      skipped.push({ name: displayName, reason });
     }
-
-    stored.push({ name: displayName, path, size: attachment.data.length, mimeType: contentType });
   }
 
-  return { stored, skipped };
+  return { stored, skipped, error: null };
 }

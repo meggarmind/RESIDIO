@@ -33,7 +33,12 @@ vi.mock('@/lib/email-imports/process-email-matching', () => ({
 vi.mock('@/lib/notifications/admin-notifier', () => ({ notifyAdmins: mocks.notifyAdmins }));
 vi.mock('@/lib/audit/logger', () => ({ logAudit: mocks.logAudit }));
 vi.mock('@/lib/email-imports/store-attachments', () => ({
-  storeEmailAttachments: vi.fn(async () => ({ stored: [], skipped: [] })),
+  storeEmailAttachments: vi.fn(async () => ({ stored: [], skipped: [], error: null })),
+}));
+vi.mock('@/lib/email-imports/email-file-store', () => ({
+  assertEmailFileStoreConfigured: vi.fn(),
+  saveEmailFile: vi.fn(async (path: string) => path),
+  removeEmailFiles: vi.fn(),
 }));
 vi.mock('@/lib/email-imports/gmail-client', () => ({
   getGmailClient: vi.fn(async () => ({})),

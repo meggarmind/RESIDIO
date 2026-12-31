@@ -11,6 +11,7 @@
 
 import { createAdminClient } from '@/lib/supabase/server';
 import { logAudit } from '@/lib/audit/logger';
+import { readEmailFile } from '@/lib/email-imports/email-file-store';
 import { parseFirstBankAlert, isFirstBankAlert } from '@/lib/email-imports/parsers/first-bank-alert';
 import {
   parseFirstBankPdf,
@@ -38,36 +39,23 @@ async function getEmailContent(
 ): Promise<string | null> {
   if (!rawContentPath) return null;
 
-  const adminClient = await createAdminClient();
-
-  const { data, error } = await adminClient.storage
-    .from('email-imports')
-    .download(rawContentPath);
-
-  if (error || !data) {
+  try {
+    return (await readEmailFile(rawContentPath)).toString('utf8');
+  } catch (error) {
     console.error('Failed to download email content:', error);
     return null;
   }
-
-  return await data.text();
 }
 
 async function getAttachmentBuffer(
   attachmentPath: string
 ): Promise<Buffer | null> {
-  const adminClient = await createAdminClient();
-
-  const { data, error } = await adminClient.storage
-    .from('email-imports')
-    .download(attachmentPath);
-
-  if (error || !data) {
+  try {
+    return await readEmailFile(attachmentPath);
+  } catch (error) {
     console.error('Failed to download attachment:', error);
     return null;
   }
-
-  const arrayBuffer = await data.arrayBuffer();
-  return Buffer.from(arrayBuffer);
 }
 
 // ============================================================

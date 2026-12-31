@@ -1,6 +1,7 @@
 # Encrypted backups of both Supabase projects to a private Cloudflare R2 bucket (#415).
 #
-#   Residio_Prod   nightly  database dump + incremental encrypted storage mirror
+#   Residio_Prod   nightly  database dump + incremental encrypted storage mirror, and the same
+#                           for the email import's R2 bucket once its secrets are set (#1502)
 #   Residio_Stage  weekly   database dump + keep-awake query (free projects pause when idle)
 #
 # Plan: docs/deployment/hosting-plan.md "Backup plan". Secrets and the restore runbook:
@@ -61,6 +62,10 @@ jobs:
       STORAGE_S3_SECRET_ACCESS_KEY: ${{ secrets.PROD_STORAGE_S3_SECRET_ACCESS_KEY }}
       FILES_CRYPT_PASSWORD: ${{ secrets.FILES_CRYPT_PASSWORD }}
       FILES_CRYPT_PASSWORD2: ${{ secrets.FILES_CRYPT_PASSWORD2 }}
+      EMAIL_FILES_R2_ENDPOINT: ${{ secrets.PROD_EMAIL_FILES_R2_ENDPOINT }}
+      EMAIL_FILES_R2_BUCKET: ${{ secrets.PROD_EMAIL_FILES_R2_BUCKET }}
+      EMAIL_FILES_R2_ACCESS_KEY_ID: ${{ secrets.PROD_EMAIL_FILES_R2_ACCESS_KEY_ID }}
+      EMAIL_FILES_R2_SECRET_ACCESS_KEY: ${{ secrets.PROD_EMAIL_FILES_R2_SECRET_ACCESS_KEY }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v5
@@ -77,6 +82,12 @@ jobs:
 
       - name: Sync storage files to encrypted mirror
         run: bash scripts/backup/files-sync.sh prod
+
+      # Prints a notice and does nothing while the PROD_EMAIL_FILES_R2_* secrets are unset.
+      # Runs even if a Supabase step failed: this bucket does not depend on Supabase.
+      - name: Sync email import files to encrypted mirror
+        if: ${{ !cancelled() }}
+        run: bash scripts/backup/files-sync.sh prod email
 
   stage:
     name: Back up Residio_Stage

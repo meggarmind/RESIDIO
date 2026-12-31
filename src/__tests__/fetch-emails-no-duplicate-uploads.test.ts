@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeRecordingSupabase, type QueryResult } from '@/__tests__/helpers/recording-supabase';
 
 /**
@@ -41,8 +41,9 @@ import { runEmailFetch } from '@/lib/email-imports/fetch-emails';
 const IMPORT_ID = '00000000-0000-4000-8000-000000000001';
 
 function setup(results: Record<string, QueryResult>) {
+  const calls: string[] = [];
   const client = makeRecordingSupabase({
-    calls: [],
+    calls,
     user: null,
     results: { 'email_imports.insert': { data: { id: IMPORT_ID } }, ...results },
   });
@@ -62,14 +63,22 @@ function setup(results: Record<string, QueryResult>) {
     return chain;
   };
   mocks.createAdminClient.mockReturnValue({ ...client, from, storage: { from: () => ({ upload, remove }) } });
-  return { lookups, uploaded, upload, remove };
+  return { calls, lookups, uploaded, upload, remove };
 }
+
+const R2_VARIABLES = ['ENDPOINT', 'BUCKET', 'ACCESS_KEY_ID', 'SECRET_ACCESS_KEY'].map((n) => `EMAIL_FILES_R2_${n}`);
 
 beforeEach(() => {
   vi.clearAllMocks();
+  for (const name of R2_VARIABLES) vi.stubEnv(name, '');
   mocks.listMessagesByCriteria.mockResolvedValue({ messages: [{ id: 'old' }, { id: 'new' }] });
   mocks.getMessage.mockResolvedValue({});
   mocks.getAttachment.mockResolvedValue(Buffer.from('%PDF-1.4 test'));
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
 });
 
 describe('runEmailFetch never stores a second copy of an email', () => {
@@ -130,5 +139,77 @@ describe('runEmailFetch never stores a second copy of an email', () => {
     expect(uploaded).toHaveLength(2);
     expect(remove).toHaveBeenCalledTimes(1);
     expect(remove).toHaveBeenCalledWith(uploaded);
+  });
+});
+
+/** A recorded email is never fetched again (above), so one saved without its files is lost (#1502). */
+describe('runEmailFetch never records an email whose files were not stored', () => {
+  const INSERT = 'write:email_messages.insert';
+
+  it.each([
+    ['text', 0, []],
+    ['PDF', 1, ['content.html']],
+  ])('leaves the email for the next run when its %s cannot be saved', async (_name, failAt, removed) => {
+    const { calls, uploaded, upload, remove } = setup({});
+    for (let i = 0; i < failAt; i++) upload.mockImplementationOnce(async (path) => { uploaded.push(path); return { error: null }; });
+    upload.mockImplementationOnce(async () => ({ error: { message: 'storage down' } }) as never);
+
+    const result = await runEmailFetch('cron');
+
+    // The first email fails; the second is still stored and recorded.
+    expect(result).toMatchObject({ success: true, emailsFetched: 1, emailsErrored: 1, emailsSkipped: 0 });
+    expect(calls.filter((c) => c === INSERT)).toHaveLength(1);
+    expect(mocks.updateGmailSyncStatus).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'partial', message: expect.stringContaining('storage down') })
+    );
+    expect(remove.mock.calls.flatMap(([paths]) => paths)).toEqual(removed.map((f) => `${IMPORT_ID}/old/${f}`));
+  });
+
+  it('reports a failed run when no email could be stored, instead of a quiet mailbox', async () => {
+    const { calls, upload } = setup({});
+    upload.mockImplementation(async () => ({ error: { message: 'key revoked' } }) as never);
+
+    const result = await runEmailFetch('cron');
+
+    expect(result).toMatchObject({ success: false, emailsFetched: 0, emailsErrored: 2 });
+    expect(result.error).toContain('key revoked');
+    expect(calls).not.toContain(INSERT);
+    expect(mocks.updateGmailSyncStatus).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ status: 'error', message: expect.stringContaining('key revoked') })
+    );
+  });
+
+  it('stops before reading Gmail when the R2 settings are incomplete', async () => {
+    vi.stubEnv('EMAIL_FILES_R2_BUCKET', 'mail');
+    const { upload } = setup({});
+
+    const result = await runEmailFetch('cron');
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('EMAIL_FILES_R2_ENDPOINT');
+    expect(mocks.listMessagesByCriteria).not.toHaveBeenCalled();
+    expect(upload).not.toHaveBeenCalled();
+    expect(mocks.updateGmailSyncStatus).toHaveBeenCalledWith(expect.objectContaining({ status: 'error' }));
+  });
+
+  it('puts every file in R2 when it is configured, and deletes them there when the record is refused', async () => {
+    for (const name of R2_VARIABLES) vi.stubEnv(name, 'x');
+    vi.stubEnv('EMAIL_FILES_R2_ENDPOINT', 'https://r2.example.com');
+    const seen: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (request: Request) => {
+      seen.push(`${request.method} ${new URL(request.url).pathname}`);
+      return new Response(null, { status: 200 });
+    }));
+    mocks.listMessagesByCriteria.mockResolvedValue({ messages: [{ id: 'new' }] });
+    const { upload, remove } = setup({ 'email_messages.insert': { error: { code: '23503', message: 'refused' } } });
+
+    await runEmailFetch('cron');
+
+    const put = seen.filter((s) => s.startsWith('PUT')).map((s) => s.slice(4));
+    expect(put).toHaveLength(2);
+    expect(put[0]).toBe(`/x/${IMPORT_ID}/new/content.html`);
+    expect(seen.filter((s) => s.startsWith('DELETE')).map((s) => s.slice(7))).toEqual(put);
+    expect(upload).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
   });
 });
