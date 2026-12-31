@@ -80,14 +80,23 @@ describe('purge_operational_logs', () => {
         ('recent-empty', 'cron', 0, now() - interval '29 days'),
         ('old-with-mail', 'cron', 2, now() - interval '31 days'),
         ('old-manual', 'manual', 0, now() - interval '31 days'),
-        ('old-referenced', 'cron', 0, now() - interval '31 days');
+        ('old-referenced', 'cron', 0, now() - interval '31 days'),
+        ('old-transaction', 'cron', 0, now() - interval '31 days'),
+        ('old-payment', 'cron', 0, now() - interval '31 days');
       INSERT INTO public.email_messages (email_import_id, gmail_message_id)
         SELECT id, 'm1' FROM public.email_imports WHERE source_email = 'old-referenced';
+      -- Only these two rows point at their import; the other parents they need are left out.
+      SET LOCAL session_replication_role = replica;
+      INSERT INTO public.email_transactions (email_import_id, email_message_id)
+        SELECT id, gen_random_uuid() FROM public.email_imports WHERE source_email = 'old-transaction';
+      INSERT INTO public.payment_records (email_import_id, resident_id, amount)
+        SELECT id, gen_random_uuid(), 1 FROM public.email_imports WHERE source_email = 'old-payment';
+      SET LOCAL session_replication_role = origin;
     `);
     const { rows } = await db.query<{ r: unknown }>('SELECT public.purge_operational_logs() AS r');
     expect(rows[0].r).toEqual({ systemActionLogs: 1, emptyEmailImports: 1 });
     expect((await db.query<{ s: string }>('SELECT source AS s FROM public.system_action_log')).rows).toEqual([{ s: 'kept' }]);
     const left = (await db.query<{ s: string }>('SELECT source_email AS s FROM public.email_imports ORDER BY 1')).rows.map((r) => r.s);
-    expect(left).toEqual(['old-manual', 'old-referenced', 'old-with-mail', 'recent-empty']);
+    expect(left).toEqual(['old-manual', 'old-payment', 'old-referenced', 'old-transaction', 'old-with-mail', 'recent-empty']);
   });
 });

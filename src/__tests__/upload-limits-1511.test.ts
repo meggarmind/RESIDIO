@@ -56,6 +56,11 @@ describe('withUploadLimit', () => {
     expect(released()).toHaveLength(1);
   });
 
+  it('keeps a job that loops for a month inside the 10 GB of Cloudflare R2', () => {
+    expect(UPLOAD_LIMITS.r2.bytesPerDay * 31).toBeLessThanOrEqual(7_000_000_000);
+    expect(UPLOAD_LIMITS.r2.filesPerDay * 31 * 2).toBeLessThan(1_000_000);
+  });
+
   it('keeps Prod and Stage together inside the 1 GB Supabase allows', () => {
     expect(UPLOAD_LIMITS.supabase.totalBytes! * 2).toBeLessThanOrEqual(800_000_000);
   });
@@ -67,19 +72,36 @@ describe('upload call sites', () => {
     (f) => /\.tsx?$/.test(f) && !f.includes('__tests__') && !/\.test\.tsx?$/.test(f)
   );
 
+  // `deps.upload` in report-proof.ts is the injected function whose real body is itself wrapped.
+  const anyUpload = /(?<!\bdeps)\s*\.(?:upload|uploadToSignedUrl|createSignedUploadUrl)\(/g;
+  const wrappedUpload = /withUploadLimit\('supabase', [^;]*?=>\s*\w+(?:\(\))?\s*\.storage\s*\.from\([^)]*\)\s*\.upload\(/g;
+  const unwrapped = (code: string) => [...code.matchAll(anyUpload)].length - [...code.matchAll(wrappedUpload)].length;
+
   it('sends every Supabase storage upload through the limit', () => {
     let uploads = 0;
     for (const file of files) {
       const code = readFileSync(path.join(root, file), 'utf8');
-      // `.storage` ... `.from(x)` ... `.upload(`, however it is broken over lines
-      const direct = [...code.matchAll(/\.storage\s*\.from\([^)]*\)\s*\.(?:upload|uploadToSignedUrl|update|createSignedUploadUrl|copy)\(/g)];
-      uploads += direct.length;
-      for (const match of direct) {
-        const before = code.slice(Math.max(0, match.index - 160), match.index);
-        expect(before, `${file}: wrap this upload in withUploadLimit()`).toMatch(/withUploadLimit\('supabase', [^;]*=>\s*\w+(\(\))?$/);
-      }
+      expect(unwrapped(code), `${file}: wrap this upload in withUploadLimit()`).toBe(0);
+      uploads += [...code.matchAll(wrappedUpload)].length;
     }
     // Guards the pattern itself: it must still find the known call sites.
     expect(uploads).toBeGreaterThanOrEqual(8);
+  });
+
+  it.each([
+    `await s.storage.from('x').upload(p, f)`,
+    `const bucket = s.storage.from('x'); await bucket.upload(p, f)`,
+    `await s.storage.from(name(1)).upload(p, f)`,
+    `await s.storage.from('x').createSignedUploadUrl(p)`,
+  ])('notices an upload without the limit: %s', (code) => {
+    expect(unwrapped(code)).toBe(1);
+  });
+
+  it('writes to R2 from one file only, through the limit', () => {
+    const r2 = files.filter((f) => /aws4fetch|@aws-sdk|r2\.cloudflarestorage/.test(readFileSync(path.join(root, f), 'utf8')));
+    expect(r2.map((f) => f.split(path.sep).join('/'))).toEqual(['lib/email-imports/email-file-store.ts']);
+    const code = readFileSync(path.join(root, r2[0]), 'utf8');
+    expect(code.match(/await r2Request\([^)]*'PUT'/g)).toHaveLength(1);
+    expect(code).toMatch(/withUploadLimit\('r2', size, async \(\) => \{\s*try \{\s*await r2Request\(r2, 'PUT'/);
   });
 });

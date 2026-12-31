@@ -366,17 +366,25 @@ under its limit. Cloudflare R2 does not block: it bills the use above the free t
 
 **Upload limits.** Every upload goes through `withUploadLimit` (`src/lib/storage/upload-limits.ts`),
 which counts it in `storage_upload_usage` first: at most 1,000 files and 200 MB a day per store and
-environment, and 400 MB in total in Supabase. An upload over a limit fails with a message that says
-why. An email whose files are refused is not recorded, so a later run stores it, if it is still inside
-the look-back window. `upload-limits-1511.test.ts` fails when a new upload skips the limit.
+environment, and 400 MB in total in Supabase. The total counts files already stored, so uploads that
+run at the same moment can pass it by their own size; the daily limit is exact. An upload over a limit
+fails with a message that says why. An email whose body or PDF is refused is not recorded, so a later
+run stores it, if it is still inside the look-back window. Any other refused attachment is skipped and
+not tried again. `upload-limits-1511.test.ts` fails when a new upload skips the limit.
+
+The limit is in the app, not in Supabase. The storage policies let a signed-in user with the right
+role send files to `payment-proofs`, `documents` or `logos` directly. No app code does this; Quota
+Watch sees the files the next day.
 
 **Daily clean-up.** The `purge-performance-events` task also calls `purge_operational_logs()`: system
-action log rows over 90 days, and scheduled email imports over 30 days that found no email.
+action log rows over 90 days, and scheduled email imports over 30 days that found no email (failed
+runs included).
 
 **Quota Watch** (`.github/workflows/quota-watch.yml`, daily 05:07 UTC). It reads both databases
 directly, so it works while Supabase blocks the apps. It fails, and emails `ALERT_EMAIL_TO`, when a
-limit is close, a project stored more than 1,000 files in 24 hours, or Supabase answers 402 or not at
-all. The R2 figure counts every email file ever stored, so it can be higher than the real one.
+limit is close, a project stored more than 1,000 files in 24 hours, Supabase answers 402 to Stage's
+public key (a block covers Prod too), or a project does not answer. If its set-up steps fail, there is
+no email from it, only GitHub's own failure notice. The R2 figure counts every email file ever stored, so it can be higher than the real one.
 
 What to do on an alert:
 

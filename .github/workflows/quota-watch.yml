@@ -53,6 +53,7 @@ jobs:
           STAGE_DB_URL: ${{ secrets.STAGE_DB_URL }}
           REF_PROD: ${{ vars.SUPABASE_PROJECT_REF_PROD }}
           REF_STAGE: ${{ vars.SUPABASE_PROJECT_REF_STAGE }}
+          STAGE_ANON_KEY: ${{ vars.STAGE_SUPABASE_ANON_KEY }}
           ALERT_RESEND_API_KEY: ${{ github.event_name != 'pull_request' && secrets.ALERT_RESEND_API_KEY || '' }}
           ALERT_EMAIL_FROM: ${{ secrets.ALERT_EMAIL_FROM }}
           ALERT_EMAIL_TO: ${{ secrets.ALERT_EMAIL_TO }}

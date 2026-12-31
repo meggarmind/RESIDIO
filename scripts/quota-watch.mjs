@@ -6,6 +6,7 @@
 //
 //   node scripts/quota-watch.mjs
 // Env: PROD_DB_URL, STAGE_DB_URL (session pooler), REF_PROD, REF_STAGE (project refs),
+//      STAGE_ANON_KEY (Stage's public browser key),
 //      BACKUP_BUCKET_JSON (`rclone size --json` of the backup bucket).
 //      Optional: ALERT_RESEND_API_KEY, ALERT_EMAIL_FROM, ALERT_EMAIL_TO to email the problems.
 //
@@ -33,7 +34,10 @@ export const QUOTA = {
 /** Alert at this share of each quota. R2 matches WARN_BYTES in scripts/backup/retention.mjs. */
 export const ALERT_AT = { database: 0.6, storage: 0.6, egress: 0.5, r2: 0.7 };
 
-/** The app refuses more than 1,000 uploads a day (src/lib/storage/upload-limits.ts), so more means a bypass. */
+/**
+ * The app's own daily limit (src/lib/storage/upload-limits.ts). More means a bypass or, rarely, two
+ * full days that overlap: the app counts by UTC day, this counts the last 24 hours.
+ */
 export const MAX_NEW_FILES = 1000;
 
 // Backups in a 31-day month: Prod nightly, Stage weekly (.github/workflows/backup-database.yml).
@@ -90,25 +94,43 @@ export function evaluate({ projects, backupBucket }) {
   return { lines, problems };
 }
 
-/** The problem a project's API answer shows, or null. No key is sent, so a working API answers 401. */
-export function apiProblem(name, status) {
-  if (status === 402) return `Supabase is blocking ${name} (HTTP 402): a free-plan limit was passed.`;
+/**
+ * The problem a project's API answer shows, or null. Supabase checks the key before the block, so a
+ * request without a key gets 401 even while the project is blocked: only a keyed request shows a 402.
+ */
+export function apiProblem(name, status, keyed) {
+  if (status === 402) return `Supabase is blocking ${name} (HTTP 402): a free-plan limit was passed. Prod and Stage are blocked together.`;
   if (status === 0 || status >= 500) return `Supabase does not answer for ${name} (${status || 'no connection'}). The project may be paused.`;
+  if (keyed && status !== 200) return `Supabase answered ${status} to ${name}'s key, so a block cannot be detected. Check STAGE_SUPABASE_ANON_KEY.`;
   return null;
 }
 
-export async function probeApi(name, ref, fetchImpl = fetch, waitMs = 10_000) {
+export async function probeApi(name, ref, key, fetchImpl = fetch, waitMs = 10_000) {
   let status = 0;
   for (let attempt = 0; attempt < 3; attempt++) {
     if (attempt > 0) await new Promise((done) => setTimeout(done, waitMs));
     try {
-      status = (await fetchImpl(`https://${ref}.supabase.co/rest/v1/`, { signal: AbortSignal.timeout(15_000) })).status;
+      const response = await fetchImpl(`https://${ref}.supabase.co/auth/v1/health`, {
+        headers: key ? { apikey: key } : {},
+        signal: AbortSignal.timeout(15_000),
+      });
+      status = response.status;
     } catch {
       status = 0;
     }
     if (status !== 0 && status < 500) break;
   }
-  return apiProblem(name, status);
+  return apiProblem(name, status, Boolean(key));
+}
+
+/** A fixed text for a psql failure. psql can repeat parts of the connection string, so its own text is never used. */
+export function psqlProblem(error) {
+  const text = String(error?.stderr ?? '');
+  if (error?.killed) return 'the query took too long';
+  if (/password authentication failed/i.test(text)) return 'the database refused the password';
+  if (/permission denied/i.test(text)) return 'the database role may not read this';
+  if (/could not (connect|translate)|connection to server|timeout/i.test(text)) return 'no connection to the database';
+  return 'psql failed';
 }
 
 async function query(url, sql) {
@@ -116,8 +138,7 @@ async function query(url, sql) {
     const { stdout } = await run('psql', ['--no-psqlrc', '--no-password', '--tuples-only', '--no-align', '--command', sql, url], { timeout: 60_000 });
     return stdout.trim();
   } catch (error) {
-    // The error's message repeats the command line, which holds the connection string.
-    throw new Error(String(error.stderr || 'psql failed').trim().split('\n')[0].replaceAll(url, '[url]'));
+    throw new Error(psqlProblem(error));
   }
 }
 
@@ -136,7 +157,7 @@ export function alertEmail(problems, env) {
   };
 }
 
-async function main(env) {
+export async function main(env, { measureProject = measure, fetchImpl = fetch } = {}) {
   const problems = [];
   const attempt = async (what, task) => {
     try {
@@ -152,15 +173,15 @@ async function main(env) {
   };
 
   const [prod, stage, bucket, ...blocked] = await Promise.all([
-    attempt('Prod', () => measure('Prod', required('PROD_DB_URL'))),
-    attempt('Stage', () => measure('Stage', required('STAGE_DB_URL'))),
+    attempt('Prod', () => measureProject('Prod', required('PROD_DB_URL'))),
+    attempt('Stage', () => measureProject('Stage', required('STAGE_DB_URL'))),
     attempt('the R2 backup bucket', () => {
       const { bytes } = JSON.parse(required('BACKUP_BUCKET_JSON'));
       if (!Number.isFinite(bytes)) throw new Error('rclone gave no size');
       return bytes;
     }),
-    attempt('the Prod API', () => probeApi('Prod', required('REF_PROD'))),
-    attempt('the Stage API', () => probeApi('Stage', required('REF_STAGE'))),
+    attempt('the Prod API', () => probeApi('Prod', required('REF_PROD'), undefined, fetchImpl)),
+    attempt('the Stage API', () => probeApi('Stage', required('REF_STAGE'), required('STAGE_ANON_KEY'), fetchImpl)),
   ]);
   problems.push(...blocked.filter(Boolean));
 
@@ -171,13 +192,15 @@ async function main(env) {
   if (problems.length === 0) return 0;
 
   if (env.ALERT_RESEND_API_KEY && env.ALERT_EMAIL_FROM && env.ALERT_EMAIL_TO) {
-    const response = await fetch('https://api.resend.com/emails', {
+    const response = await fetchImpl('https://api.resend.com/emails', {
       method: 'POST',
       headers: { Authorization: `Bearer ${env.ALERT_RESEND_API_KEY}`, 'Content-Type': 'application/json' },
       body: JSON.stringify(alertEmail(problems, env)),
       signal: AbortSignal.timeout(15_000),
     }).catch(() => null);
     console.log(response?.ok ? 'Alert email sent.' : `::error::The alert email was not sent (${response?.status ?? 'no connection'}).`);
+  } else {
+    console.log('No alert email: the ALERT_ settings are not given to this run.');
   }
   return 1;
 }
