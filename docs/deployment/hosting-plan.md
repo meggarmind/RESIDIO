@@ -459,6 +459,7 @@ db/<prod|stage>/daily/YYYY-MM-DD.dump.age     newest 30 kept (Stage runs weekly:
 db/<prod|stage>/monthly/YYYY-MM.dump.age      newest 12 kept; the first backup of each month is copied here
 files/prod/current/...                        storage mirror, file names and contents encrypted (rclone crypt)
 files/prod/deleted/YYYY-MM-DD/...             files changed or deleted that day; folders older than 30 days are purged after each sync
+files/prod-email/...                          the same two folders for the email import's own bucket (#1502), once its secrets are set
 ```
 
 ### Secrets to create
@@ -484,6 +485,8 @@ GitHub, Settings, Secrets and variables, Actions, **Repository secrets** (not va
 | `FILES_CRYPT_PASSWORD2` | rclone crypt salt: a second long random string, also in the password manager |
 
 Thirteen secrets. Stage has no storage mirror (test data), so no `STAGE_STORAGE_*` secrets.
+Four more, `PROD_EMAIL_FILES_R2_*`, are needed only when Prod stores email files in R2: see
+"Email import files in Cloudflare R2" below.
 The R2 token must not be able to create or delete buckets. Losing `FILES_CRYPT_PASSWORD` or
 `FILES_CRYPT_PASSWORD2` makes the files mirror unreadable: treat both like the age private key.
 
@@ -535,15 +538,64 @@ what must come back. Delete `restore.dump` and the scratch database afterwards.
 
 For the files mirror, `rclone ls` through a crypt remote built with the same two passwords
 (`rclone config`, type `crypt`, remote `r2:<bucket>/files/prod`) lists and downloads the files.
+For the email import's files, use the remote `r2:<bucket>/files/prod-email`.
 
 ### Checklist
 
 - [ ] The 13 secrets above exist in GitHub Actions secrets
+- [ ] Only if Prod stores email files in R2: the 4 `PROD_EMAIL_FILES_R2_*` secrets exist too
 - [ ] age keypair generated; private key is in the password manager and one other place outside GitHub
 - [ ] Backup Database run manually for `both`; both jobs green; objects visible in R2
 - [ ] **Owner has run the test restore above once and the data came back. #415 is not done until this is ticked.**
 - [ ] A second test restore is scheduled for three months out
 - [ ] R2 lifecycle rule "abort incomplete multipart uploads after 1 day" set on the backup bucket (see "Retention and size guards")
+
+### Email import files in Cloudflare R2
+
+The Gmail import can store email texts and attachments in its own R2 bucket instead of Supabase
+Storage (#1502), so that they cannot use up Supabase's 1 GB and get the organization restricted
+(#1500). It is off until all four variables below are set.
+
+| Coolify runtime variable (build variable off) | Value |
+|---|---|
+| `EMAIL_FILES_R2_ENDPOINT` | `https://<cloudflare-account-id>.r2.cloudflarestorage.com`, with no bucket name |
+| `EMAIL_FILES_R2_BUCKET` | The bucket's name |
+| `EMAIL_FILES_R2_ACCESS_KEY_ID` | The token's Access Key ID |
+| `EMAIL_FILES_R2_SECRET_ACCESS_KEY` | The token's Secret Access Key |
+
+Setup, once per environment:
+
+1. Cloudflare Dashboard, R2 object storage: create a bucket, for example
+   `residio-stage-email-files`. Leave public access off. Use one bucket per environment, and never
+   the backup bucket.
+2. R2 object storage, Account Details, **Manage** next to **API Tokens**, **Create Account API
+   token**: permission **Object Read & Write**, applied to that bucket only. The secret is shown
+   once.
+3. Coolify, the application, Environment Variables: add the four variables as runtime secrets, then
+   redeploy.
+4. Run **Manual Fetch** on the Gmail Import page. A new email's `raw_content_path` in
+   `email_messages` starts with `r2:`.
+
+How it behaves:
+
+- None of the four set: files go to Supabase Storage. Only some set: each fetch fails and names the
+  missing variables, before it reads Gmail.
+- A stored path that starts with `r2:` is in R2; any other path is in Supabase. Files stored before
+  the switch stay in Supabase and still open, so nothing has to be copied.
+- If an email's text or a PDF cannot be saved, the email is not recorded and the next fetch tries it
+  again. Other attachments are never read back, so a failure to store one is only logged.
+- **Do not remove the variables while an import still waits to be parsed**: its R2 files cannot be
+  read without them.
+
+**Prod backup.** The nightly mirror of Supabase Storage does not see this bucket. When Prod starts to
+use R2, create a second token on the Prod bucket with **Object Read only**, and add the GitHub
+Actions secrets `PROD_EMAIL_FILES_R2_ENDPOINT`, `PROD_EMAIL_FILES_R2_BUCKET`,
+`PROD_EMAIL_FILES_R2_ACCESS_KEY_ID` and `PROD_EMAIL_FILES_R2_SECRET_ACCESS_KEY`. Until then the
+backup's email step prints a notice and does nothing. Stage's email files are not backed up, the
+same as the rest of Stage's files.
+
+**Cost.** The R2 free tier (10 GB-month) covers the whole Cloudflare account, so this bucket shares it
+with the backups. The size check in the backup job counts the backup bucket only.
 
 ### WAHA session volume: backup and restore
 
@@ -706,7 +758,7 @@ Runtime secrets (build variable off; different values per environment):
 `GMAIL_TOKEN_ENCRYPTION_KEY`, `RESEND_API_KEY`, `EMAIL_FROM_ADDRESS`, `EMAIL_REPLY_TO_ADDRESS`,
 `PAYSTACK_SECRET_KEY`, `PAYSTACK_WEBHOOK_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`,
 `GOOGLE_REDIRECT_URI`, `TERMII_API_KEY`, `TERMII_SENDER_ID`, `HOLLATAGS_USERNAME`,
-`HOLLATAGS_PASSWORD`, `HOLLATAGS_SENDER_ID`, `WHATSAPP_*` if used. Template and
+`HOLLATAGS_PASSWORD`, `HOLLATAGS_SENDER_ID`, `WHATSAPP_*` and `EMAIL_FILES_R2_*` if used. Template and
 comments: `.env.docker.example`. Generate keys with
 `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` and store them in the
 password manager first. **Never rotate `DATA_ENCRYPTION_KEY` once data exists.**
