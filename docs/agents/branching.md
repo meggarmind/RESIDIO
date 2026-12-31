@@ -233,10 +233,11 @@ commits later. Plain `git describe` would be wrong on `stage`, because release t
 `master` merge commits that `stage` never contains. Stage is no longer handled here (#1114):
 `residio-stage-image` is deployed by `.github/workflows/stage-image.yml` on every push to
 `stage`, from a GHCR image CI builds, and `scripts/stage-image.mjs` computes the same version
-for that build as build args. The deploy job passes only when Stage's `/api/version` reports the
-built commit (#1509). If it fails, Stage is not running the new version: open the deployment named
-in the job log in Coolify. A "denied" image pull means the server's GHCR login has expired. The
-old `residio-stage` application is stopped and kept only for
+for that build as build args. Unless it skips with a notice (deploys switched off, or a newer
+push took over), the deploy job passes only when Stage's `/api/version` reports the built commit
+(#1509). If it fails, read the error in the job log. When it names a deployment, open that
+deployment in Coolify: a "denied" image pull means the server's GHCR login has expired. The old
+`residio-stage` application is stopped and kept only for
 rollback. On every new release tag, `release.yml` calls it to set them on `residio-prod` **only**: Prod is
 still deployed by hand after migrations, and that build picks the values up. Until it is set
 up, the workflow logs a notice naming the missing secrets and passes. Owner setup, once:

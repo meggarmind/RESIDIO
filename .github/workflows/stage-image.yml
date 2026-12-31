@@ -3,7 +3,8 @@ name: Stage Image
 # Builds the Stage Docker image in CI and pushes it to a private GHCR package (#1114, Part A):
 #   ghcr.io/meggarmind/residio-stage:<full sha>   and   :stage
 # Then, only when enabled, tells Coolify to deploy that tag and waits until Stage runs it
-# (scripts/stage-image.mjs). A green deploy job means the new version is live (#1509).
+# (scripts/stage-image.mjs). A green deploy job that did not skip
+# means the new version is live (#1509).
 #
 # Build job: a newer push cancels an older build in flight (that is the batching).
 # Deploy job: OFF by default. It skips with a ::notice:: until the repo variable

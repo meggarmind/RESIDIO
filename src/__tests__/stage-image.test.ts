@@ -370,7 +370,8 @@ describe('waiting for Stage to run the commit', () => {
     ['HTTP 503', () => ({ status: 503, json: async () => ({ sha: SHA }) }), /unavailable \(HTTP 503\)/],
     ['a redirect', () => ({ status: 302, json: async () => ({ sha: SHA }) }), /unavailable \(HTTP 302\)/],
     ['a body that is not JSON', () => ({ status: 200, json: async () => { throw new SyntaxError('x'); } }), /unavailable \(SyntaxError\)/],
-    ['a body without a sha', () => ok(null), /unavailable \(no sha in the response\)/],
+    ['an empty body', () => ok(null), /unavailable \(no sha in the response\)/],
+    ['a body without a sha', () => ok({ version: 'v1.2.3' }), /unavailable \(no sha in the response\)/],
   ])('retries after %s and passes when Stage recovers, but fails if it never does', async (_name, bad, shown) => {
     // The bad answer comes third, so it must also reset the count.
     const recovers = run({ stage: (poll) => (poll === 2 ? bad() : runs(SHA)) });
@@ -412,6 +413,9 @@ describe('waiting for Stage to run the commit', () => {
       responses: [ok(), queued(QUEUED, 'dep-tok-SECRET-1')],
       stage: () => runs('cfsecret-SECRET-3'),
     });
+    const live = run({ stage: () => ok({ sha: SHA, version: 'v1 tok-SECRET-1' }) });
+    await live.result;
+    expect(live.logs.at(-1)).toContain('v1 ***');
     const error = await result.then(() => '', (e: Error) => e.message);
     for (const name of REQUIRED_SECRETS) expect([error, ...logs].join('\n')).not.toContain(configured[name]);
   });
