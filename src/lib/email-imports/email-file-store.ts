@@ -40,7 +40,12 @@ function readR2Config(): R2Config | null {
   if (missing.length > 0) {
     throw new Error(`Email file storage is not fully configured. Missing: ${missing.join(', ')}`);
   }
-  if (!URL.canParse(endpoint) || new URL(endpoint).protocol !== 'https:' || new URL(endpoint).username) {
+  // A line break pasted into a key makes the signing error print the key
+  const malformed = R2_VARIABLES.filter((_, i) => /\s/.test(values[i]));
+  if (malformed.length > 0) {
+    throw new Error(`Email file storage settings contain a space or line break: ${malformed.join(', ')}`);
+  }
+  if (!URL.canParse(endpoint) || new URL(endpoint).protocol !== 'https:' || endpoint.includes('@')) {
     throw new Error('EMAIL_FILES_R2_ENDPOINT is not a valid https URL');
   }
 

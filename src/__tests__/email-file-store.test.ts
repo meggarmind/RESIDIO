@@ -178,7 +178,13 @@ describe('settings check', () => {
     expect(message).not.toContain('SENTINEL');
   });
 
-  it.each(['http://acct.example.com', 'SENTINEL-not-a-url', 'https://user:SENTINEL@x.example.com'])('refuses the endpoint %s without repeating it', async (endpoint) => {
+  it('refuses a key with a line break in it, without repeating the key', async () => {
+    stubR2({ ...R2, EMAIL_FILES_R2_ACCESS_KEY_ID: 'SENTINEL\nid' });
+    const message = await messageOf(async () => assertEmailFileStoreConfigured());
+    expect(message).toMatch(/line break: EMAIL_FILES_R2_ACCESS_KEY_ID$/);
+  });
+
+  it.each(['https://:SENTINEL@x.example.com', 'http://acct.example.com', 'SENTINEL-not-a-url', 'https://user:SENTINEL@x.example.com'])('refuses the endpoint %s without repeating it', async (endpoint) => {
     stubR2({ ...R2, EMAIL_FILES_R2_ENDPOINT: endpoint });
     expect(await messageOf(async () => assertEmailFileStoreConfigured())).toBe(
       'EMAIL_FILES_R2_ENDPOINT is not a valid https URL'
