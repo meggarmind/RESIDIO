@@ -23,7 +23,7 @@ Status: IN PROGRESS
 - [ ] Next release (`stage` to `master`): apply `20261231230000_storage_upload_limits_and_log_cleanup` to Residio_Prod **before** the Prod deploy, or every upload is refused.
 - [ ] Go-live: the owner loads houses, residents and financial history into Residio_Prod, then switches `auto_generate_invoices` back on there.
 - [ ] Reports programme #1396: #1401 (occupancy) and #1405 (security, PR #1473 open) remain. #1472 changes who can open saved reports and is still in the backlog.
-- [ ] Release notes pages for v2.2.0 (#1380) and v2.3.0 (#1471). Drafts are on their `chore/release-notes-*` branches.
+- [x] Release notes pages for v2.2.0 (#1380) and v2.3.0 (#1471).
 - [ ] Triage the open Dependabot pull requests.
 
 Everything else open is in [GitHub issues](https://github.com/meggarmind/RESIDIO/issues).

@@ -22,6 +22,8 @@ The newest release is at the top of the table.
 
 | Release | Date | Type | What changed |
 | --- | --- | --- | --- |
+| [v2.3.0](./v2-3-0.md) | 8 November 2026 | Minor | New reports with the main figures first, yearly budgets, bill write-off, an Awaiting verification page, sign-in approval on WhatsApp and remembered computers. Nine migrations. |
+| [v2.2.0](./v2-2-0.md) | 31 October 2026 | Minor | Admin tools on WhatsApp, the Oversight area, automatic recording of bank alerts, announcements to the estate WhatsApp group, and role management for the Chairman. Ten migrations. |
 | [v2.1.0](./v2-1-0.md) | 27 October 2026 | Minor | Wallets for each charge category, wallet credit transfers, a Collections ledger, dues paid by landlord, category statements, estate logo and a WhatsApp Monitoring page. Ten migrations on production. |
 | [v2.0.0](./v2-0-0.md) | 24 October 2026 | Major | Resident role groups, announcements that target groups with reach preview, a simpler WhatsApp Financial menu, and two required migrations. |
 | [v1.11.0](./v1-11-0.md) | 23 October 2026 | Minor | Payer setting for billing profiles, co-resident sponsor rule, better WhatsApp Assistant, and security and duplicate-message fixes. |
