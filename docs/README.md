@@ -78,6 +78,7 @@ See [Development Environment](setup/development-environment.md) for detailed set
 ## Project Status
 
 Development progress and the backlog are tracked as [GitHub issues](https://github.com/meggarmind/RESIDIO/issues).
+The current status and next steps are at the top of [`ACTIONPLAN.md`](../ACTIONPLAN.md).
 
 ---
 

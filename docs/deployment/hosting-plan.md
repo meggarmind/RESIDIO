@@ -904,14 +904,17 @@ encrypts data at rest: losing it loses that data, so it belongs in the password 
   URL and status (DevTools, Network, WS), and `grep PUSHER docker-compose.prod.yml`. Impact: live
   logs and status need a page refresh; deploys still work.
 
-- Hostinger KVM 2 confirmed and the plan decided 2026-10-10; recorded on #269, #262 and #264.
+- **Closed since this plan was written** (checked 31 Dec 2026): #269 (production set-up), #415 (backups
+  and stage keep-awake), #399, #713 and #718 (scheduled tasks and the communications override), #280
+  (configuration copied to Prod) and #282 (cut-over).
+- **Residio_Prod holds no houses, residents or invoices yet.** Its schema is at v2.3.0, but the
+  Prod app still runs v2.0.0. Loading the data is the owner's separate task. Switch `auto_generate_invoices` back on in Prod after that.
+- **Both apps are restricted by Supabase until the billing cycle resets on 4 January 2027** (#1500). See
+  "Free-plan limits".
+- Migration `20261231230000_storage_upload_limits_and_log_cleanup` is on Residio_Stage only. Apply it to
+  Residio_Prod before the next Prod deploy.
+- Payment receipts and resident documents move to Cloudflare R2 after the 4 January check: #1513.
 - Confirm current Hostinger pricing and what VPS snapshot/backup is included.
-- Backup workflow and stage keep-awake: #415.
-- Coolify scheduled tasks for the 10 scheduled crons: #399 (repurposed); Stage tasks behind the
-  communications override: #713, #718.
-- Prod is one migration behind stage (`20260922100000_add_chatmaid_whatsapp_provider`) and holds
-  no configuration or roster yet. #280 (configuration only), the owner's separate seeding task
-  (houses, residents, financial history), then #282.
 
 ## Sources
 

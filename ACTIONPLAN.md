@@ -7,17 +7,38 @@
 Created: 2026-01-08T00:00:00Z
 Status: IN PROGRESS
 
-## Review Programme (2026-10-12) — Active
+## Current status (31 December 2026)
 
-- [ ] **#447 Admin-dashboard code, query and database review.** Read-only programme, six phases including a dedicated security review (Phase 4); the sequence and its checkboxes live in the issue body, which is the resume point. Findings are filed as separate issues under `CORE.md` §10. Phase 1 (baseline: advisors, `pg_stat_statements`, index and bloat survey) is next.
+| Area | Status |
+| --- | --- |
+| Production | The Prod app runs **v2.0.0** (24 October 2026). The latest release is v2.3.0 (8 November 2026): its migrations are on Residio_Prod, but the app was not deployed. Residio_Prod has its configuration but no houses, residents or invoices yet. |
+| Stage | Runs v2.3.4-dev: v2.3.0 plus #1501, #1503, #1510 and #1512. |
+| Availability | Both apps are restricted by the Supabase Free plan's storage limit (#1500). The cause is fixed and the extra files are deleted. The restriction should lift when the billing cycle resets on 4 January 2027. The owner decided to stay on the Free plan. |
 
-## Production Hosting Plan (2026-10-10) — Decided
+**Next, in order**
+
+- [ ] 4 January 2027: confirm that both apps reach the database again, find daily jobs that need a catch-up run, and confirm that a real import email is stored in Cloudflare R2 (#1502).
+- [ ] #1513 Store payment receipts and resident documents in Cloudflare R2. Approved by the owner; starts after the check above passes.
+- [ ] Deploy v2.3.0 to Prod in Coolify, or go straight to the next release.
+- [ ] Next release (`stage` to `master`): apply `20261231230000_storage_upload_limits_and_log_cleanup` to Residio_Prod **before** the Prod deploy, or every upload is refused.
+- [ ] Go-live: the owner loads houses, residents and financial history into Residio_Prod, then switches `auto_generate_invoices` back on there.
+- [ ] Reports programme #1396: #1401 (occupancy) and #1405 (security, PR #1473 open) remain. #1472 changes who can open saved reports and is still in the backlog.
+- [x] Release notes pages for v2.2.0 (#1380) and v2.3.0 (#1471).
+- [ ] Triage the open Dependabot pull requests.
+
+Everything else open is in [GitHub issues](https://github.com/meggarmind/RESIDIO/issues).
+
+## Review Programme (2026-10-12) — Complete
+
+- [x] **#447 Admin-dashboard code, query and database review.** Closed 2026-10-13. Findings were filed as separate issues.
+
+## Production Hosting Plan (2026-10-10) — Complete
 
 - [x] Owner decided the hosting plan: **Coolify on one Hostinger KVM 2** running prod and stage, Supabase free plan, nightly encrypted backups to **Cloudflare R2** (30 daily + 12 monthly), Coolify dashboard behind **Cloudflare One**. Overrides #269's 2026-09-19 design where they conflict. Record: `docs/deployment/hosting-plan.md`.
-- [x] Superseded #269 slices closed: #395 (runtime config), #398 (GHCR publish). #399 repurposed to Coolify scheduled tasks. #396, #397, #400 still stand.
-- [ ] #415 Backup workflow + stage keep-awake.
-- [ ] #399 Coolify scheduled tasks for the nine cron routes.
-- [ ] #280 configuration-only copy to prod (prod measured empty: 0 roles, 0 settings; one migration behind stage); houses, residents and financial history seeded by a separate owner task (2026-10-11); then #282 cut-over.
+- [x] #395, #396, #397, #398, #400 and #269 closed.
+- [x] #415 Backup workflow + stage keep-awake (closed 2026-10-13).
+- [x] #399 Coolify scheduled tasks (closed 2026-10-13).
+- [x] #280 configuration copied to prod (closed 2026-10-21) and #282 cut-over (closed 2026-10-24, released in v2.0.0). Houses, residents and financial history are still the owner's separate task: see "Next" above.
 
 ## Issue-Driven Delivery Workflow (2026-08-13)
 
@@ -83,7 +104,7 @@ Portal/self-service work remains out of scope. Finance and communications integr
 - **Task 4 / issue #54 complete (2026-08-15):** Invoice email delivery now queues after committed invoice creation with a unique `invoice-generated:<invoice-id>` key. Queue, sent, and failed outcomes are persisted and aggregated into candidate/run summaries; queue retries do not recreate invoices.
 - **Task 5 / issue #56 complete (2026-08-15):** `/billing` now prepares exact durable requests, supports controlled backfills and scopes, shows live run progress and approval state, and exposes durable history cancellation/retry actions. Playwright coverage is added; execution remains blocked by the Windows runner cleanup failure.
 - **Task 6 / issue #57 complete (2026-08-15):** Full regression, focused verification, cloud advisors, RPC grants, and wallet reconciliation checks are recorded. The remaining six Vitest failures and reports/PDF build error are pre-existing baseline issues; no live wallet fixture was created because the cloud has zero wallet batches/items.
-- **Next:** Resolve the human rate/period decision for the estate-wide backfill (#73). Do not run it until that decision is recorded.
+- Estate-wide backfill #73: closed 2026-10-16.
 
 ## PDF Import Dependencies & APIs
 
@@ -188,7 +209,7 @@ Based on the 2026-08-08 performance audit. Quick wins implemented; remaining wor
 - [x] Implement issue #3: Resident Identity and Consent is complete and closed.
 - [x] Implement issue #4: Core Financial Standing Menu is complete and closed.
 - [x] Implement issue #5: Period-Based WhatsApp Statements is complete and closed.
-- [ ] Implement issue #6 next: Outbound Estate Messaging.
+- [x] Issue #6: Outbound Estate Messaging (closed 2026-10-13).
 - [ ] Resolve the SMS implementation-status discrepancy before marking outbound channel work complete.
 - [x] Implement issue #8: admin pilot controls, audited estate-wide promotion, configurable daily/burst caps, bounded retention cron, and focused verification are complete. Controlled Meta provider exercise remains credential-dependent.
 

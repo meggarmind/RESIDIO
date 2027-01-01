@@ -664,6 +664,25 @@ protocol itself lives in the body of #412.
 
 Domain knowledge lives in `CONTEXT.md` and `docs/adr/` (see `docs/agents/domain.md`).
 
+### Update the status after every application change
+
+Owner decision 2027-01-01. An application change is a change to app behaviour, the database or the
+hosting that merges into `stage`, is released, or is deployed to Prod. Docs-only, test-only and
+dependency-only changes do not count unless they change a next step. The session that makes the
+change updates both places before it stops:
+
+1. **GitHub:** "Current status" at the top of `ACTIONPLAN.md`, in the same PR as the change, plus the
+   related issues and the #412 handoff. For a release or a Prod deploy, which has no feature PR, put
+   the `ACTIONPLAN.md` edit in the next PR into `stage`.
+2. **Notion:** the "Residio" page in the owner's workspace, after the change is live: "Current status",
+   "Recent releases" for a release, "Bug History" for a fixed defect, and "Roadmap".
+
+- Write what was measured, such as the version that `/api/version` reports, not what was planned.
+- Edit only the lines that changed. Keep the owner's other content.
+- If the session cannot reach Notion, say so to the owner and in the #412 handoff, and list the
+  lines to add. Do not report the status as updated.
+- This repository is public: no server addresses, personal data or open security gaps.
+
 ### Session keyphrases
 
 | Keyphrase | Action |
